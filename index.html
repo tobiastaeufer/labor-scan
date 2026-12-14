@@ -1028,7 +1028,8 @@ const KINDS = ["Cabinet","Fridge","Freezer"];
 function newRoomBox(n, kind){
   if(n==null) return null;
   const room = kind!=="Cabinet" || n<=3 ? "1.337" : n<=5 ? "1.319" : "1.318";
-  return S.locs.find(l=> l.path === "Room "+room+" › "+kind+" › C"+n) || null;
+  const at = name => S.locs.find(l=> l.path === "Room "+room+" › "+kind+" › "+name);
+  return (n>=14 && at("C14+")) || at("C"+n) || null;   // from C14 on everything shares one box
 }
 // Where a chemical with n carbons belongs, judged by the place it is headed for.
 function expectedBox(n, target){
@@ -1122,7 +1123,7 @@ function showDone(rec, lid, where){
 /* ---------- Labelling (one-off: QR codes for bottles that have none) ---------- */
 let label = null;   // {box, items:[{c,lid,note,state}], cur, code, last, busy}
 const CHECK_NOTE = /^CHECK lid number:[^\n;]*;?\s*/;
-const labelPrefix = ()=> ($("labelPrefix").value.trim() || "JP").toUpperCase();
+const labelPrefix = ()=> ($("labelPrefix").value.trim() || "GA").toUpperCase();
 const isLabelCode = code => { const c=code.trim().toUpperCase(), p=labelPrefix(); return c.startsWith(p) && /^\d+$/.test(c.slice(p.length)); };
 function labelSay(t,k){ const m=$("labelMsg"); if(t) msg(m,t,k); else clearMsg(m); }
 
@@ -1785,7 +1786,7 @@ $("btnCountFinish").onclick = finishCount;
 $("labSel").onchange = e => setLab(e.target.value); setLab(S.lab);
 $("btnDone").onclick = ()=>{ $("newDone").style.display = "none"; };
 $("btnLabelMode").onclick = ()=> show("label");
-$("labelPrefix").value = store.get("ci.labelPrefix","JP");
+$("labelPrefix").value = store.get("ci.labelPrefix","GA");
 $("labelPrefix").onchange = e => store.set("ci.labelPrefix", e.target.value.trim().toUpperCase());
 $("labelLoc").onchange = e => { const id=e.target.value; e.target.value=""; if(id) startLabel(id); };
 $("btnLabelSave").onclick = labelSave;
