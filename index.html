@@ -153,6 +153,11 @@ video{width:100%;height:100%;object-fit:cover;display:block}
 }
 .tick[aria-pressed="true"]{color:var(--muted)}
 
+.lid{font-family:var(--mono);font-size:54px;font-weight:700;line-height:1.05;color:var(--amber);letter-spacing:.02em;margin:0 0 6px;word-break:break-word}
+.lidtext{font-size:14.5px;margin:0 0 11px}
+.newcode{font-family:var(--mono);font-size:19px;padding:11px;border:1px dashed var(--line);border-radius:9px;text-align:center;margin-bottom:11px}
+.newcode.empty{font-size:14px;color:var(--muted)}
+
 /* ---- Messages ---- */
 .msg{border-radius:9px;padding:11px 12px;font-size:13.5px;margin-bottom:11px;display:none}
 .msg.on{display:block}
@@ -234,6 +239,15 @@ video{width:100%;height:100%;object-fit:cover;display:block}
   </div>
 
   <div class="card">
+    <p class="eyebrow">My lab</p>
+    <div class="field" style="margin-bottom:0">
+      <label for="labSel">Where new chemicals are stored</label>
+      <select id="labSel"><option value="old">Room 1.223</option><option value="new">Rooms 1.318 / 1.319 / 1.337</option></select>
+    </div>
+    <p class="hint">Saved on this phone. Decides which box "New item" suggests.</p>
+  </div>
+
+  <div class="card">
     <p class="eyebrow">If the test fails</p>
     <p class="hint" style="margin-top:0">An error like <code>Failed to fetch</code> almost always means ChemInventory is blocking requests coming directly from the browser (CORS). The only fix then is a small relay service running on a machine at the institute — or sticking with the scan-to-move tool on the ChemInventory site itself. An error with text from ChemInventory, on the other hand, means the connection works and only the token is wrong.</p>
   </div>
@@ -242,6 +256,7 @@ video{width:100%;height:100%;object-fit:cover;display:block}
     <p class="eyebrow">Signed in</p>
     <div id="whoamiBody"></div>
     <button class="ghost" id="btnForget" style="width:100%;margin-top:10px">Remove token from this device</button>
+    <button class="ghost" id="btnLabelMode" style="width:100%;margin-top:8px">Label bottles without a QR code</button>
   </div>
 </section>
 
@@ -289,6 +304,13 @@ video{width:100%;height:100%;object-fit:cover;display:block}
 <section class="panel" id="p-new">
   <div id="newSlot"></div>
 
+  <div class="card" id="newDone" style="display:none">
+    <p class="eyebrow">Added — now label the bottle</p>
+    <p class="lid" id="doneLid"></p>
+    <p class="lidtext" id="doneText"></p>
+    <button class="ghost" id="btnDone" style="width:100%">Done</button>
+  </div>
+
   <div class="card">
     <p class="eyebrow">Step 1 — Substance</p>
     <div class="field">
@@ -307,6 +329,11 @@ video{width:100%;height:100%;object-fit:cover;display:block}
   <div class="card" id="newForm" style="display:none">
     <p class="eyebrow">Step 2 — Container</p>
     <p class="hint" id="prefillNote" style="margin:-4px 0 10px"></p>
+    <div class="field" id="lidField">
+      <label for="clid">Lid number — write this on the lid</label>
+      <input id="clid" class="code" inputmode="numeric" autocomplete="off" style="font-size:26px;font-weight:700;color:var(--amber)">
+      <p class="hint" id="clidHint" style="margin-top:4px"></p>
+    </div>
     <div class="field">
       <label for="cname">Label text</label>
       <input id="cname" autocomplete="off">
@@ -329,6 +356,7 @@ video{width:100%;height:100%;object-fit:cover;display:block}
     </div>
     <div class="field">
       <label for="cloc">Location</label>
+      <div class="chips" id="kindChips" style="display:none;margin-bottom:8px"></div>
       <select id="cloc"></select>
       <p class="hint" id="clocHint" style="margin-top:4px"></p>
     </div>
@@ -342,7 +370,6 @@ video{width:100%;height:100%;object-fit:cover;display:block}
     </div>
     <button class="act" id="btnAdd">Add container</button>
     <div class="msg" id="addMsg"></div>
-    <p class="hint">Amount, unit, supplier and location stay filled in for the next container.</p>
   </div>
 
   <div class="card">
@@ -412,6 +439,62 @@ video{width:100%;height:100%;object-fit:cover;display:block}
   </div>
 </section>
 
+<!-- ============ LABELLING (opened from Access) ============ -->
+<section class="panel" id="p-label">
+  <div id="labelSlot"></div>
+  <div class="msg" id="labelMsg"></div>
+
+  <div id="labelRun" style="display:none">
+    <div class="target">
+      <div>
+        <div class="k">Labelling</div>
+        <div class="v" id="labelName"></div>
+      </div>
+      <div class="count"><span id="labelNum">0/0</span><small>labelled</small></div>
+    </div>
+    <div class="card" id="labelCard">
+      <p class="eyebrow">Find the bottle with this number on the lid</p>
+      <p class="lid" id="labelLid"></p>
+      <p class="lidtext" id="labelText"></p>
+      <div id="labelLidEdit" style="display:none">
+        <div class="field">
+          <label for="labelLidInput" id="labelLidWhy"></label>
+          <div class="row">
+            <input id="labelLidInput" class="code" inputmode="numeric" autocomplete="off">
+            <button class="ghost" id="btnLabelConfirm" style="flex:none">That's on the lid</button>
+          </div>
+        </div>
+      </div>
+      <div class="newcode empty" id="labelCode"></div>
+      <button class="act" id="btnLabelSave">Stuck on — next bottle</button>
+      <button class="ghost" id="btnLabelRescan" style="width:100%;margin-top:8px">Scan another code</button>
+      <div class="row" style="margin-top:8px">
+        <button class="ghost" id="btnLabelSkip">Later</button>
+        <button class="ghost" id="btnLabelAbsent">Not in this box</button>
+      </div>
+      <button class="ghost" id="btnLabelEdit" style="width:100%;margin-top:8px">Lid shows a different number</button>
+    </div>
+    <p class="hint" id="labelDone" style="margin:0 0 12px;font-size:14px"></p>
+    <button class="ghost" id="btnLabelRedo" style="width:100%;margin-bottom:12px">Wrong code on the last bottle? Scan again</button>
+    <div class="card">
+      <p class="eyebrow">Still without a QR code — tap to choose</p>
+      <ul class="log" id="labelList"></ul>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="field">
+      <label for="labelLoc">Scan the box — or choose it here</label>
+      <select id="labelLoc"><option value="">…</option></select>
+    </div>
+    <div class="field" style="margin-bottom:0">
+      <label for="labelPrefix">Your QR codes start with</label>
+      <input id="labelPrefix" class="code" autocomplete="off" autocapitalize="characters" spellcheck="false">
+    </div>
+    <p class="hint">Only codes of the form prefix + digits are accepted, so a manufacturer's barcode is never assigned by accident.</p>
+  </div>
+</section>
+
 </div>
 
 <script>
@@ -436,7 +519,10 @@ const S = {
   cfWho: null, cfWhen: null,
   recent: store.get("ci.recent", {sizes:[], supps:[], loc:""}),
   pending: null,
-  pendingBarcode: null
+  pendingBarcode: null,
+  lab: store.get("ci.lab","old"), kind: "Cabinet",
+  carbons: null, formula: "",
+  cfLid: null, lid: null
 };
 
 const $ = id => document.getElementById(id);
@@ -530,10 +616,10 @@ function parseCarbonRange(path){
 }
 function locationForCarbonCount(n){
   if(n==null || !isFinite(n)) return null;
-  return S.locs.find(l => l.carbonRange && n >= l.carbonRange.min && n <= l.carbonRange.max) || null;
+  return S.locs.find(l => l.carbonRange && labOf(l)!=="new" && n >= l.carbonRange.min && n <= l.carbonRange.max) || null;
 }
 function fillLocSelects(){
-  ["locSel","cloc","countLoc","countDest"].forEach(id=>{
+  ["locSel","cloc","countLoc","countDest","labelLoc"].forEach(id=>{
     const sel=$(id); const keep=sel.value;
     sel.innerHTML = '<option value="">Select location…</option>';
     S.locs.forEach(l=>{
@@ -590,7 +676,8 @@ async function connect(){
 
 /* ---------- Scanner ---------- */
 let stream=null, running=false, detector=null, sink=null;
-let keepScanning=false;      // inventory: the camera stays on between bottles
+let keepScanning=false;      // inventory, labelling: the camera stays on between bottles
+let pickFrame=null;          // optional filter for the codes seen in one frame
 const lastSeen = new Map();  // code -> last time it was in view
 
 const scanner = document.createElement("div");
@@ -678,7 +765,8 @@ function camStop(){
 async function loop(){
   if(!running) return;
   try{
-    const codes = await detector.detect($("vid"));
+    let codes = await detector.detect($("vid"));
+    if(codes && codes.length && pickFrame) codes = pickFrame(codes);
     if(codes && codes.length){
       const now = Date.now();
       for(const c of (keepScanning ? codes : codes.slice(0,1))){
@@ -714,6 +802,7 @@ function detectFields(){
   const cf = (S.inv && S.inv.customfields && S.inv.customfields.container) || [];
   const norm = s => String(s||"").toLowerCase();
   S.cfWho  = (cf.find(f => /ausgeliehen an|entliehen an|ausleihe|borrow|inhaber|nutzer/.test(norm(f.name))) || {}).id || null;
+  S.cfLid  = (cf.find(f => /lid.?(number|no)|deckelnummer|kopfnummer/.test(norm(f.name))) || {}).id || null;
   S.cfWhen = (cf.find(f => f.type==="date" && /ausgeliehen|entliehen|ausleih|borrow/.test(norm(f.name)))  || {}).id || null;
 }
 
@@ -775,11 +864,11 @@ function remember(sz,unit,supp,loc){
 }
 
 async function prefillFromExisting(sid){
-  const note=$("prefillNote"); note.textContent="";
+  const note=$("prefillNote"); note.textContent=""; let cs=[];
   try{
     const d = await api("/search/execute", {inventory:S.user.inventory, type:"substanceid", contents:String(sid)});
-    const cs = d.containers||[];
-    if(!cs.length){ note.textContent="First container for this substance."; return; }
+    cs = Object.values((d && d.containers) || {});
+    if(!cs.length){ note.textContent="First container for this substance."; return cs; }
     const top = arr => {
       const m={}; arr.forEach(v=>{ if(v!==""&&v!=null) m[v]=(m[v]||0)+1; });
       const k=Object.keys(m); if(!k.length) return "";
@@ -787,12 +876,13 @@ async function prefillFromExisting(sid){
     };
     const sizeKey = top(cs.map(c=> (c.size!=null && c.unitid) ? c.size+"|"+c.unitid : ""));
     const supp    = top(cs.map(c=> c.supplier||""));
-    const loc     = top(cs.map(c=> c.location||""));
+    const loc     = top(cs.filter(c=> labOf(locById(c.location))===S.lab).map(c=> c.location||""));
     if(sizeKey){ const p=sizeKey.split("|"); $("csize").value=p[0]; $("cunit").value=p[1]; }
     if(supp) $("csupp").value = supp;
     if(loc && !$("cloc").value) $("cloc").value = loc;
     note.textContent = "Pre-filled from "+cs.length+" existing container"+(cs.length>1?"s":"")+" of this substance.";
   }catch(e){ note.textContent=""; }
+  return cs;
 }
 
 const SUBSCRIPT_DIGITS = {"₀":"0","₁":"1","₂":"2","₃":"3","₄":"4","₅":"5","₆":"6","₇":"7","₈":"8","₉":"9"};
@@ -840,13 +930,11 @@ function appendNote(text){
   note.textContent = note.textContent ? note.textContent + " " + text : text;
 }
 
-const WORKER_PROXY = "https://labor-scan-proxy.tobias-taeufer.workers.dev/?url=";
+const WORKER = "https://labor-scan-proxy.tobias-taeufer.workers.dev/";
 
-async function fetchJsonWithFallbacks(target, extraProxies){
-  // Own Cloudflare Worker first (reliable, server-side, adds CORS headers),
-  // then a direct attempt, then a couple of public CORS proxies as a last
-  // resort. Any of these can go down independently of the others.
-  const attempts = [ WORKER_PROXY+encodeURIComponent(target), target ].concat(extraProxies||[]);
+async function fetchJsonWithFallbacks(target){
+  // Own Cloudflare Worker first (server-side, adds CORS headers), then direct.
+  const attempts = [ WORKER+"?url="+encodeURIComponent(target), target ];
   let lastErr = new Error("fetch failed");
   for(const url of attempts){
     try{
@@ -877,12 +965,8 @@ async function fetchFormulaFromCasCommonChemistry(cas){
 }
 
 async function fetchPubchemFormula(cas){
-  const target = "https://pubchem.ncbi.gov/rest/pug/compound/xref/RN/"+encodeURIComponent(cas)+"/property/MolecularFormula/JSON";
-  const data = await fetchJsonWithFallbacks(target, [
-    "https://corsproxy.io/?url="+encodeURIComponent(target),
-    "https://api.allorigins.win/raw?url="+encodeURIComponent(target),
-    "https://thingproxy.freeboard.io/fetch/"+target
-  ]);
+  const target = "https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/name/"+encodeURIComponent(cas)+"/property/MolecularFormula/JSON";
+  const data = await fetchJsonWithFallbacks(target);
   const props = data && data.PropertyTable && data.PropertyTable.Properties;
   const formula = props && props[0] && props[0].MolecularFormula;
   if(!formula) throw new Error("no formula in PubChem response");
@@ -909,7 +993,6 @@ function carbonsFromFormula(formula){
 }
 
 async function suggestLocationByFormula(h, retrieved){
-  if($("cloc").value) return;
   let formula = extractFormulaFromSubstance(h) || extractFormulaFromSubstance(retrieved);
   let source = "ChemInventory";
   if(!formula){
@@ -923,17 +1006,238 @@ async function suggestLocationByFormula(h, retrieved){
     }
   }
   formula = normalizeFormula(formula);
-  const carbons = carbonsFromFormula(formula);
-  if(carbons==null){ appendNote("Formula "+formula+" has no carbon — pick a location manually."); return; }
-  $("clocHint").textContent = "formula: "+formula+" → c"+carbons;
-  const loc = locationForCarbonCount(carbons);
-  if(loc && !$("cloc").value){
-    $("cloc").value = loc.id;
-    appendNote("Suggested by carbon count (C"+carbons+", "+formula+", via "+source+") — please double-check.");
-  } else if(!loc){
-    appendNote("C"+carbons+" ("+formula+") doesn't match any configured C-range location.");
+  if(S.substance!==h) return;
+  let carbons = carbonsFromFormula(formula);
+  if(carbons==null){
+    if(S.lab!=="new" || /C(?![a-z])/.test(formula)){ appendNote("Formula "+formula+" has no carbon — pick a location manually."); return; }
+    carbons = 0;                             // the new rooms have C0 compartments
+  }
+  S.carbons = carbons; S.formula = formula;
+  const cur = locById($("cloc").value), kind = cur && labOf(cur)==="new" ? cur.path.split(" › ")[1] : "";
+  if(KINDS.includes(kind)){ S.kind = kind; renderKinds(); }
+  const had = !!$("cloc").value;
+  if(placeByCarbons(false) && !had) appendNote("Suggested by carbon count (C"+carbons+", "+formula+", via "+source+") — please double-check.");
+}
+
+/* ---------- Labs ---------- */
+// The merged group stores chemicals in two ways. "old": boxes in 1.223 covering
+// carbon ranges. "new": one compartment per carbon count, split by storage kind.
+const NEW_ROOMS = /^Room 1\.(318|319|337)\b/;
+const labOf = loc => !loc ? "" : NEW_ROOMS.test(loc.path) ? "new" : /^Room 1\./.test(loc.path) ? "old" : "";
+const KINDS = ["Cabinet","Fridge","Freezer"];
+function newRoomBox(n, kind){
+  if(n==null) return null;
+  const room = kind!=="Cabinet" || n<=3 ? "1.337" : n<=5 ? "1.319" : "1.318";
+  return S.locs.find(l=> l.path === "Room "+room+" › "+kind+" › C"+n) || null;
+}
+// Where a chemical with n carbons belongs, judged by the place it is headed for.
+function expectedBox(n, target){
+  if(labOf(target)!=="new") return locationForCarbonCount(n);
+  const r = target.carbonRange;
+  if(!r) return null;                       // peptide, quinoline … boxes are not sorted by carbon
+  if(n>=r.min && n<=r.max) return target;
+  return newRoomBox(n, target.path.split(" › ")[1]);
+}
+function setLab(lab){ S.lab = lab; store.set("ci.lab", lab); $("labSel").value = lab; renderKinds(); }
+function renderKinds(){
+  const box = $("kindChips"); box.innerHTML = ""; box.style.display = S.lab==="new" ? "flex" : "none";
+  KINDS.forEach(k=>{
+    const b = document.createElement("button"); b.className="chip"; b.type="button"; b.textContent=k;
+    b.setAttribute("aria-pressed", String(k===S.kind));
+    b.onclick = ()=>{ S.kind=k; renderKinds(); if(S.carbons!=null) placeByCarbons(true); };
+    box.appendChild(b);
+  });
+}
+function placeByCarbons(force){
+  const n = S.carbons, loc = S.lab==="new" ? newRoomBox(n, S.kind) : locationForCarbonCount(n);
+  if(loc && (force || !$("cloc").value)) $("cloc").value = loc.id;
+  else if(!loc && force) $("cloc").value = "";
+  $("clocHint").textContent = "formula: "+S.formula+" → c"+n+(loc ? "" : " — no "+(S.lab==="new"?S.kind.toLowerCase()+" ":"")+"compartment for this yet, please choose");
+  return loc;
+}
+
+/* ---------- Lid numbers ---------- */
+// Every chemical has one number, written on the lid of each of its bottles.
+// Known ones come from ChemInventory or the group's list, which is kept behind
+// the worker (one lookup per CAS) and deliberately not in this public file.
+const isBlank = v => v==null || /^\s*(n\/a|none|null|-*)\s*$/i.test(String(v));
+const lidKey = ()=> "cf-"+S.cfLid;
+async function eachOf(list, limit, fn){
+  let i = 0;
+  await Promise.all(Array.from({length:Math.min(limit,list.length)}, async ()=>{ while(i<list.length){ const k=i++; await fn(list[k], k); } }));
+}
+async function lidInUse(n){
+  const d = await api("/search/execute", {inventory:S.user.inventory, type:"cf-text-"+S.cfLid, contents:String(n)});
+  return Object.values((d && d.containers) || {}).length > 0;
+}
+async function nextFreeLid(first){
+  const taken = async n => (await lidInUse(n)) || (await lidInUse(n+1));   // bridges single gaps
+  if(!(await taken(first))) return first;
+  let lo = first, step = 1;
+  while(await taken(first+step)){ lo = first+step; step *= 2; }
+  let hi = first+step;
+  while(hi-lo > 1){ const mid = (lo+hi)>>1; if(await taken(mid)) lo = mid; else hi = mid; }
+  return hi;
+}
+async function numberList(cas){
+  const res = await fetch(WORKER+"?cas="+encodeURIComponent(cas));
+  if(!res.ok) throw new Error("HTTP "+res.status);
+  const d = await res.json();
+  if(!d.next) throw new Error("no answer");
+  return d;
+}
+async function findLid(h, containers){
+  const rows = containers.slice().sort((a,b)=> (labOf(locById(b.location))==="new") - (labOf(locById(a.location))==="new")).slice(0,12);
+  for(const c of rows){
+    const full = await loadContainer(c.id);
+    if(!isBlank(full[lidKey()])) return {n:String(full[lidKey()]).trim(), why:"Known chemical — same number as the bottles you already have."};
+  }
+  const cas = h.cas && h.cas!=="N/A" ? h.cas : "";
+  const list = await numberList(cas || "none");
+  if(list.number) return {n:String(list.number), why:"Known chemical — number from the group's list."};
+  return {n:String(await nextFreeLid(list.next)), fresh:true, first:list.next,
+    why: cas ? "New chemical — next free number." : "Next free number. No CAS, so please check that this chemical has no number yet."};
+}
+async function fillLid(h, containers){
+  S.lid = null; $("clid").value = "";
+  if(!S.cfLid){ $("lidField").style.display = "none"; return; }
+  $("lidField").style.display = "block"; $("clidHint").textContent = "Looking up the number…";
+  try{
+    const r = await findLid(h, containers);
+    if(S.substance!==h) return;
+    S.lid = r; if(!$("clid").value) $("clid").value = r.n; $("clidHint").textContent = r.why;
+  }catch(e){
+    if(S.substance===h) $("clidHint").textContent = "Number could not be looked up ("+(e.message||e)+"). Please look it up in the list and type it in.";
   }
 }
+function showDone(rec, lid, where){
+  $("newDone").style.display = "block";
+  $("doneLid").textContent = lid || "—";
+  $("doneText").innerHTML = "<b>"+esc(rec.name)+"</b><br>"+(lid ? "Write <b>"+esc(lid)+"</b> on the lid. " : "")+
+    (rec.barcode ? "Stick QR code <b>"+esc(rec.barcode)+"</b> on the bottle. " : "No QR code assigned yet. ")+
+    "Put it in <b>"+esc(where)+"</b>.";
+  window.scrollTo({top:0, behavior:"smooth"});
+}
+
+/* ---------- Labelling (one-off: QR codes for bottles that have none) ---------- */
+let label = null;   // {box, items:[{c,lid,note,state}], cur, code, last, busy}
+const CHECK_NOTE = /^CHECK lid number:[^\n;]*;?\s*/;
+const labelPrefix = ()=> ($("labelPrefix").value.trim() || "JP").toUpperCase();
+const isLabelCode = code => { const c=code.trim().toUpperCase(), p=labelPrefix(); return c.startsWith(p) && /^\d+$/.test(c.slice(p.length)); };
+function labelSay(t,k){ const m=$("labelMsg"); if(t) msg(m,t,k); else clearMsg(m); }
+
+// Label sheets show several codes at once; never guess which one was meant.
+function labelFrame(codes){
+  const hits = codes.filter(c=> isLabelCode(c.rawValue||"") || /^LOC-/i.test(c.rawValue||"") || S.locs.some(l=> l.barcode && sameCode(l.barcode,c.rawValue)));
+  if(new Set(hits.map(c=>c.rawValue)).size > 1){ if(!label || !label.code) labelSay("Several codes in view — hold just one in the frame.","err"); return []; }
+  return hits.slice(0,1);
+}
+async function startLabel(locId){
+  const box = locById(locId); if(!box || (label && label.busy)) return;
+  if(!S.user){ labelSay("Not connected — sign in under Access first.","err"); return; }
+  if(!S.cfLid){ labelSay("ChemInventory has no container field called \"Lid number\".","err"); return; }
+  label = null; renderLabel(); labelSay("Loading "+box.path+"…","good");
+  try{
+    const d = await api("/location/containers/get", {locationid:Number(box.id)});
+    const list = Object.values((d && d.containers) || {}).filter(c=> !("barcode" in c) || isBlank(c.barcode));
+    const items = []; let n = 0;
+    await eachOf(list, 6, async c=>{
+      const full = await loadContainer(c.id);
+      if(++n % 10 === 0) labelSay("Loading "+box.path+"… "+n+" of "+list.length,"good");
+      if(isBlank(full.barcode)) items.push({c:full, lid:isBlank(full[lidKey()])?"":String(full[lidKey()]).trim(), note:realComment(full.comments), state:"open"});
+    });
+    items.sort((a,b)=> (parseInt(a.lid,10)||1e9)-(parseInt(b.lid,10)||1e9) || String(a.c.name).localeCompare(String(b.c.name)) || a.c.id-b.c.id);
+    label = {box, items, cur:null, code:"", last:null, busy:false}; labelNext();
+    labelSay(items.length ? items.length+" bottle"+(items.length>1?"s":"")+" without a QR code." : "Every bottle in this box already has a QR code.","good"); beep(true);
+  }catch(err){ labelSay(String(err.message||err),"err"); beep(false); }
+  renderLabel();
+}
+function labelNext(){
+  const L = label; L.code = ""; lastSeen.clear();
+  const i = L.items.indexOf(L.cur), rest = L.items.slice(i+1).concat(L.items.slice(0,i+1));
+  L.cur = rest.find(x=>x.state==="open") || rest.find(x=>x.state==="skip") || null;
+}
+async function labelScan(code){
+  code = code.trim();
+  const loc = S.locs.find(l=> l.barcode && sameCode(l.barcode, code));
+  if(loc){ if(!label || String(label.box.id)!==String(loc.id)) return startLabel(loc.id); return; }
+  if(/^LOC-/i.test(code)){ labelSay("This shelf label is not assigned in ChemInventory yet — choose the box from the list.","err"); beep(false); return; }
+  if(!label){ labelSay("Scan or choose a box first.","err"); beep(false); return; }
+  if(!label.cur || label.busy || label.code) return;
+  if(!isLabelCode(code)){ labelSay(code+" is not one of your labels (they start with "+labelPrefix()+").","err"); beep(false); return; }
+  if(CHECK_NOTE.test(label.cur.note)){ labelSay("First confirm the number on the lid.","err"); beep(false); return; }
+  const L = label, x = L.cur; L.busy = true; renderLabel();
+  try{
+    const d = await api("/search/execute", {inventory:S.user.inventory, type:"barcode", contents:code});
+    const hit = Object.values((d && d.containers) || {})[0];
+    if(hit && String(hit.id)!==String(x.c.id)) throw new Error(code+" is already on another bottle: "+hit.name);
+    L.code = code.toUpperCase(); labelSay(""); beep(true);
+  }catch(err){ labelSay(String(err.message||err),"err"); beep(false); }
+  L.busy = false; if(label===L) renderLabel();
+}
+async function labelSave(){
+  const L = label, x = L && L.cur; if(!x || !L.code || L.busy) return;
+  L.busy = true; renderLabel();
+  try{
+    const now = await loadContainer(x.c.id);
+    if(!isBlank(now.barcode) && !x.redo){
+      x.state = "done"; labelSay("Someone else just gave this bottle "+now.barcode+". "+L.code+" was not used.","err"); beep(false);
+    }else{
+      await api("/container/information/save", {containerid:x.c.id, field:"barcode", newvalue:L.code});
+      x.c.barcode = L.code; x.state = "done"; x.redo = false; L.last = x; labelSay(L.code+" → no. "+(x.lid||"?")+", "+x.c.name,"good"); beep(true);
+    }
+    labelNext();
+  }catch(err){ labelSay(String(err.message||err),"err"); beep(false); }
+  L.busy = false; if(label===L) renderLabel();
+}
+async function labelConfirmLid(){
+  const L = label, x = L && L.cur, v = $("labelLidInput").value.trim(); if(!x || L.busy) return;
+  if(!/^\d+$/.test(v)){ labelSay("Please type the number on the lid.","err"); return; }
+  L.busy = true; renderLabel();
+  try{
+    if(v!==x.lid){ await api("/container/information/save", {containerid:x.c.id, field:lidKey(), newvalue:v}); x.lid = v; }
+    if(CHECK_NOTE.test(x.note)){ const t = x.note.replace(CHECK_NOTE,""); await saveComment(x.c.id, t); x.note = t; }
+    L.edit = false; labelSay("Number "+v+" confirmed. Now scan the QR code.","good");
+  }catch(err){ labelSay(String(err.message||err),"err"); beep(false); }
+  L.busy = false; if(label===L) renderLabel();
+}
+function labelMark(state){ if(!label||!label.cur||label.busy) return; label.cur.state = state; label.edit=false; labelNext(); labelSay(""); renderLabel(); }
+function labelRedo(){
+  const L = label; if(!L||!L.last||L.busy) return;
+  L.cur = L.last; L.cur.state = "open"; L.cur.redo = true; L.last = null; L.code = ""; lastSeen.clear();
+  labelSay("Scan the correct QR code for this bottle — it replaces "+L.cur.c.barcode+".","good"); renderLabel();
+}
+function renderLabel(){
+  const L = label; $("labelRun").style.display = L ? "block" : "none"; if(!L) return;
+  const n = L.items.filter(x=>x.state==="done").length, x = L.cur;
+  $("labelName").textContent = L.box.path; $("labelNum").textContent = n+"/"+L.items.length;
+  $("labelCard").style.display = x ? "block" : "none";
+  $("btnLabelRedo").style.display = L.last ? "block" : "none";
+  if(x){
+    const same = L.items.filter(y=> y.lid && y.lid===x.lid), check = CHECK_NOTE.test(x.note);
+    $("labelLid").textContent = x.lid || "no number";
+    $("labelText").innerHTML = "<b>"+esc(x.c.name)+"</b><br>"+esc([x.c.size && !isBlank(x.c.size) ? x.c.size+" "+(x.c.unit||"") : "", isBlank(x.c.supplier)?"":x.c.supplier, isBlank(x.c.cas)?"":"CAS "+x.c.cas].filter(Boolean).join(" · "))+
+      (same.length>1 ? "<br>Bottle "+(same.indexOf(x)+1)+" of "+same.length+" with this number" : "");
+    const ask = check || L.edit || !x.lid;
+    $("labelLidEdit").style.display = ask ? "block" : "none"; $("btnLabelEdit").style.display = ask ? "none" : "block";
+    $("labelLidWhy").textContent = check ? x.note.match(CHECK_NOTE)[0].replace(/^CHECK lid number:\s*/,"Please look at the lid: ") : "Which number is on the lid?";
+    if($("labelLidInput").dataset.id!==String(x.c.id)){ $("labelLidInput").dataset.id = x.c.id; $("labelLidInput").value = x.lid; }
+    $("labelCode").textContent = L.code ? L.code : "Scan a fresh QR code…"; $("labelCode").classList.toggle("empty", !L.code);
+    $("btnLabelSave").disabled = !L.code || L.busy; $("btnLabelRescan").style.display = L.code ? "block" : "none";
+    ["btnLabelSkip","btnLabelAbsent","btnLabelConfirm"].forEach(id=> $(id).disabled = L.busy);
+  }
+  const away = L.items.filter(y=>y.state==="absent");
+  $("labelDone").textContent = x ? "" : "Finished: "+n+" labelled"+(away.length ? ", "+away.length+" not in this box: "+away.map(y=>(y.lid||"?")+" "+y.c.name).join("; ") : "")+". Scan or choose the next box.";
+  const ul = $("labelList"); ul.innerHTML = "";
+  L.items.filter(y=>y.state!=="done").forEach(y=>{
+    const li = document.createElement("li"), b = document.createElement("button"); b.className="tick"; b.type="button"; b.disabled=L.busy;
+    b.innerHTML = '<span class="mark '+(y.state==="absent"?"bad":"")+'">'+(y===x?"▸":y.state==="absent"?"✕":y.state==="skip"?"…":"○")+'</span><span class="body"><span>'+esc((y.lid||"?")+" — "+y.c.name)+'</span></span>';
+    b.onclick = ()=>{ y.state="open"; L.cur=y; L.code=""; L.edit=false; lastSeen.clear(); labelSay(""); renderLabel(); window.scrollTo({top:0}); };
+    li.appendChild(b); ul.appendChild(li);
+  });
+}
+
+
 
 function logAdd(listId, ok, title, sub){
   const ul = $(listId);
@@ -988,7 +1292,7 @@ function renderPending(){
         ? '<p class="hint" style="margin:6px 0 0">Previous location taken from the comment — change it in the dropdown above if needed.</p>'
         : '<p class="hint" style="margin:6px 0 0">No previous location found in the comment — please choose a location.</p>');
     if(p.casCheck){
-      const cc = p.casCheck;
+      const cc = Object.assign({}, p.casCheck, {loc: expectedBox(p.casCheck.carbons, S.target)});
       const matches = cc.loc && S.target && String(cc.loc.id) === String(S.target.id);
       const mismatch = cc.loc && !matches;
       html += '<p class="hint" style="margin:6px 0 0'+(mismatch?';color:var(--bad)':'')+'">'+
@@ -1107,7 +1411,7 @@ async function stageLendCode(code){
         fetchFormulaForCas(cas).then(({formula})=>{
           const carbons = carbonsFromFormula(formula);
           if(carbons==null || !S.pending || S.pending.code !== code) return;
-          S.pending.casCheck = { carbons, formula, loc: locationForCarbonCount(carbons) };
+          S.pending.casCheck = { carbons, formula };
           renderPending();
         }).catch(()=>{});
       }
@@ -1135,7 +1439,8 @@ async function findSubstance(){
   }catch(err){ msg(m, String(err.message||err), "err"); }
 }
 function pickSubstance(h){
-  S.substance = h;
+  S.substance = h; S.carbons = null; S.formula = ""; S.kind = "Cabinet"; renderKinds();
+  $("cloc").value = ""; $("clocHint").textContent = ""; $("newDone").style.display = "none";
   $("subHits").innerHTML="";
   msg($("subMsg"), "Selected: "+h.name, "good");
   $("cname").value = h.name || "";
@@ -1151,8 +1456,10 @@ function pickSubstance(h){
     ? api("/general/retrievesubstanceinfo", {substance:h.id}).catch(()=>null)
     : Promise.resolve(null);
 
-  Promise.all([prefillFromExisting(h.id), retrieval]).then(([,retrieved])=> suggestLocationByFormula(h, retrieved)).then(()=>{
-    if(!$("cloc").value && S.recent.loc) $("cloc").value = S.recent.loc;
+  const existing = prefillFromExisting(h.id);
+  existing.then(cs=> fillLid(h, cs));
+  Promise.all([existing, retrieval]).then(([,retrieved])=> suggestLocationByFormula(h, retrieved)).then(()=>{
+    if(S.substance===h && !$("cloc").value && S.carbons==null && S.recent.loc && labOf(locById(S.recent.loc))===S.lab) $("cloc").value = S.recent.loc;
   });
 
   $("cbc").scrollIntoView({behavior:"smooth", block:"center"});
@@ -1173,19 +1480,35 @@ async function addContainer(){
     comments: $("ccom").value.trim(),
     dateacquired: new Date().toISOString().slice(0,10)
   };
+  const lid = S.cfLid ? $("clid").value.trim() : "";
+  if(lid ? !/^\d+$/.test(lid) : S.cfLid && S.lid){ msg(m,"Enter the lid number (digits only).","err"); beep(false); return; }
+  if(S.cfLid && !lid && !confirm("The lid number could not be looked up. Add the bottle without one?")) return;
+  if(lid) rec[lidKey()] = lid;
+  if(!rec.barcode && !confirm("No QR code scanned. Add the bottle without one?")) return;
   $("btnAdd").disabled = true;
   try{
+    if(rec.barcode){
+      const d = await api("/search/execute", {inventory:S.user.inventory, type:"barcode", contents:rec.barcode});
+      const hit = Object.values((d && d.containers) || {})[0];
+      if(hit) throw new Error(rec.barcode+" is already on another bottle: "+hit.name);
+    }
+    if(lid && S.lid && S.lid.fresh && lid===S.lid.n && await lidInUse(lid)){
+      S.lid.n = String(await nextFreeLid(S.lid.first)); $("clid").value = S.lid.n;
+      throw new Error("Number "+lid+" was just given to another chemical. The new number is "+S.lid.n+" — please check and add again.");
+    }
     await api("/container/add", {data:[rec]});
     remember(rec.containersize, $("cunit").value, rec.supplier, locId);
     logAdd("newLog", true, rec.name, (rec.barcode||"no barcode")+" · "+(rec.containersize||"?")+" "+unitLabel($("cunit").value)+" · "+(S.locs.find(l=>String(l.id)===String(locId))||{}).path);
     showToast("Added: "+rec.name);
+    showDone(rec, lid, (locById(locId)||{}).path || "");
     beep(true);
     resetNewItemForm();
   }catch(err){ msg(m, String(err.message||err), "err"); beep(false); }
   finally{ $("btnAdd").disabled=false; }
 }
 function resetNewItemForm(){
-  S.substance = null;
+  S.substance = null; S.carbons = null; S.lid = null;
+  $("clid").value = ""; $("clidHint").textContent = "";
   S.pendingBarcode = null;
   $("cas").value = ""; $("sname").value = "";
   clearMsg($("subMsg")); $("subHits").innerHTML = "";
@@ -1269,7 +1592,7 @@ async function countScan(code){
     if(String(loc.id)===String(count.box.id)) return;
     countSay("Finish or cancel "+count.box.path+" before starting "+loc.path+".","err"); beep(false); return;
   }
-  const hits = count.items.filter(i=> i.c.barcode && sameCode(i.c.barcode, code));
+  const hits = count.items.filter(i=> !isBlank(i.c.barcode) && sameCode(i.c.barcode, code));
   if(hits.length){
     const open = hits.find(i=>!i.found);
     if(!open){ countSay("Already counted: "+hits[0].c.name,"good"); return; }
@@ -1393,7 +1716,7 @@ function renderCount(){
     b.className = "tick"; b.type = "button"; b.disabled = count.busy;
     b.setAttribute("aria-pressed", String(i.found));
     b.innerHTML = '<span class="mark '+(i.found?"ok":"")+'">'+(i.found?"✓":"○")+'</span><span class="body"><span>'+esc(i.c.name)+
-      '</span><br><span class="bc">'+esc(i.c.barcode||"no barcode — tap to tick")+(i.c.size?" · "+esc(i.c.size)+" "+esc(i.c.unit||""):"")+'</span></span>';
+      '</span><br><span class="bc">'+(isBlank(i.c.barcode) ? "no barcode — tap to tick" : esc(i.c.barcode))+(i.c.size?" · "+esc(i.c.size)+" "+esc(i.c.unit||""):"")+'</span></span>';
     b.onclick = ()=>{ i.found = !i.found; saveCount(); renderCount(); };
     li.appendChild(b); ul.appendChild(li);
   });
@@ -1411,10 +1734,11 @@ function renderCount(){
 /* ---------- Tabs ---------- */
 function show(p){
   if(running) camStop();
-  keepScanning = p==="count";
-  ["setup","lend","new","count"].forEach(k=>{
+  keepScanning = p==="count" || p==="label";
+  pickFrame = p==="label" ? labelFrame : null;
+  ["setup","lend","new","count","label"].forEach(k=>{
     $("p-"+k).classList.toggle("on", k===p);
-    $("tab-"+k).setAttribute("aria-selected", String(k===p));
+    if(k!=="label") $("tab-"+k).setAttribute("aria-selected", String(k===p || (k==="setup" && p==="label")));
   });
   if(p!=="lend") cancelPending();
   if(p!=="new") S.pendingBarcode = null;
@@ -1430,6 +1754,7 @@ function show(p){
       }
     };
   }
+  else if(p==="label"){ mountScanner("labelSlot"); sink = labelScan; renderLabel(); if(!label) labelSay("Scan a box, or choose it below.","good"); window.scrollTo({top:0}); }
   else if(p==="count"){ mountScanner("countSlot"); sink = countScan; renderCount(); }
   else { sink=null; }
 }
@@ -1457,6 +1782,19 @@ $("btnCountCancel").onclick = cancelCount;
 $("btnCountReview").onclick = ()=>{ if(count){ count.review=true; renderCount(); } };
 $("btnCountBack").onclick = ()=>{ if(count){ count.review=false; renderCount(); } };
 $("btnCountFinish").onclick = finishCount;
+$("labSel").onchange = e => setLab(e.target.value); setLab(S.lab);
+$("btnDone").onclick = ()=>{ $("newDone").style.display = "none"; };
+$("btnLabelMode").onclick = ()=> show("label");
+$("labelPrefix").value = store.get("ci.labelPrefix","JP");
+$("labelPrefix").onchange = e => store.set("ci.labelPrefix", e.target.value.trim().toUpperCase());
+$("labelLoc").onchange = e => { const id=e.target.value; e.target.value=""; if(id) startLabel(id); };
+$("btnLabelSave").onclick = labelSave;
+$("btnLabelConfirm").onclick = labelConfirmLid;
+$("btnLabelRescan").onclick = ()=>{ if(label && !label.busy){ label.code=""; lastSeen.clear(); renderLabel(); } };
+$("btnLabelSkip").onclick = ()=> labelMark("skip");
+$("btnLabelAbsent").onclick = ()=> labelMark("absent");
+$("btnLabelEdit").onclick = ()=>{ if(label){ label.edit=true; renderLabel(); } };
+$("btnLabelRedo").onclick = labelRedo;
 scanner.querySelector("#btnCam").onclick = camStart;
 scanner.querySelector("#man").addEventListener("keydown", e=>{
   if(e.key==="Enter"){
