@@ -38,7 +38,7 @@ body{
 /* ---- Header ---- */
 header{
   position:sticky;top:0;z-index:20;background:var(--bg);
-  padding:12px 0 8px;border-bottom:1px solid var(--line);
+  padding:calc(12px + env(safe-area-inset-top)) 0 8px;border-bottom:1px solid var(--line);
 }
 .brand{display:flex;align-items:baseline;gap:10px}
 .brand h1{
@@ -145,6 +145,14 @@ video{width:100%;height:100%;object-fit:cover;display:block}
 .log .t{font-family:var(--mono);font-size:11px;color:var(--muted);flex:none}
 .empty-state{color:var(--muted);font-size:13.5px;padding:6px 0}
 
+.log li>button.ghost{flex:none;padding:8px 11px;font-size:13px}
+.tick{
+  display:flex;gap:10px;align-items:flex-start;width:100%;padding:0;text-align:left;
+  appearance:none;border:none;background:transparent;color:var(--ink);
+  font-family:var(--sans);font-size:14px;line-height:1.45;cursor:pointer;
+}
+.tick[aria-pressed="true"]{color:var(--muted)}
+
 /* ---- Messages ---- */
 .msg{border-radius:9px;padding:11px 12px;font-size:13.5px;margin-bottom:11px;display:none}
 .msg.on{display:block}
@@ -197,6 +205,7 @@ video{width:100%;height:100%;object-fit:cover;display:block}
   <nav role="tablist">
     <button role="tab" id="tab-lend" aria-selected="false" data-p="lend">Check out</button>
     <button role="tab" id="tab-new" aria-selected="false" data-p="new">New item</button>
+    <button role="tab" id="tab-count" aria-selected="false" data-p="count">Inventory</button>
     <button role="tab" id="tab-setup" aria-selected="true" data-p="setup">Access</button>
   </nav>
 </header>
@@ -342,6 +351,67 @@ video{width:100%;height:100%;object-fit:cover;display:block}
   </div>
 </section>
 
+<!-- ============ INVENTORY ============ -->
+<section class="panel" id="p-count">
+  <div id="countSlot"></div>
+  <div class="msg" id="countMsg"></div>
+
+  <div id="countPick">
+    <div class="card">
+      <p class="eyebrow">Count a box</p>
+      <button class="act" id="btnCountResume" style="display:none;margin-bottom:12px"></button>
+      <div class="field" style="margin-bottom:0">
+        <label for="countLoc">Scan the box — or choose it here</label>
+        <select id="countLoc"><option value="">…</option></select>
+      </div>
+      <p class="hint">Counting only ticks bottles off. Nothing changes in ChemInventory until you confirm what is missing.</p>
+    </div>
+  </div>
+
+  <div id="countRun" style="display:none">
+    <div class="target">
+      <div>
+        <div class="k">Counting</div>
+        <div class="v" id="countName"></div>
+      </div>
+      <div class="count"><span id="countNum">0/0</span><small>found</small></div>
+    </div>
+
+    <div class="card" id="countExtraCard" style="display:none">
+      <p class="eyebrow">Not listed in this box</p>
+      <ul class="log" id="countExtras"></ul>
+    </div>
+
+    <div class="row" id="countButtons" style="margin-bottom:12px">
+      <button class="ghost" id="btnCountCancel">Cancel</button>
+      <button class="act" id="btnCountReview" style="flex:2">All scanned</button>
+    </div>
+
+    <div class="card" id="countReview" style="display:none">
+      <p class="eyebrow">Finish box</p>
+      <p id="countReviewText" style="margin:0 0 11px;font-size:14px"></p>
+      <div class="field" id="countDestField">
+        <label for="countDest">Book missing bottles to</label>
+        <select id="countDest"></select>
+      </div>
+      <div class="row">
+        <button class="ghost" id="btnCountBack">Keep counting</button>
+        <button class="act" id="btnCountFinish" style="flex:2"></button>
+      </div>
+    </div>
+
+    <div class="card">
+      <p class="eyebrow">Bottles</p>
+      <ul class="log" id="countList"></ul>
+    </div>
+  </div>
+
+  <div class="card">
+    <p class="eyebrow">Counted boxes</p>
+    <ul class="log" id="countLog"></ul>
+  </div>
+</section>
+
 </div>
 
 <script>
@@ -389,14 +459,23 @@ async function api(path, body){
 }
 
 /* ---------- Feedback ---------- */
+// One shared audio context: iOS only plays sound from a context that was
+// started by a tap, and scans themselves are not taps.
+let audioCtx = null;
+function wakeAudio(){
+  try{
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    if(audioCtx.state !== "running") audioCtx.resume().catch(()=>{});
+  }catch(e){}
+}
+document.addEventListener("click", wakeAudio, true);
 function beep(good){
   try{
-    const C = window.AudioContext || window.webkitAudioContext;
-    const ctx = new C(); const o = ctx.createOscillator(); const g = ctx.createGain();
+    wakeAudio();
+    const ctx = audioCtx; const o = ctx.createOscillator(); const g = ctx.createGain();
     o.frequency.value = good ? 1180 : 260; o.type="square";
     g.gain.value = .05; o.connect(g); g.connect(ctx.destination);
     o.start(); o.stop(ctx.currentTime + (good?.07:.2));
-    setTimeout(()=>ctx.close(), 400);
   }catch(e){}
   try{ navigator.vibrate && navigator.vibrate(good?35:[60,50,60]); }catch(e){}
 }
@@ -454,7 +533,7 @@ function locationForCarbonCount(n){
   return S.locs.find(l => l.carbonRange && n >= l.carbonRange.min && n <= l.carbonRange.max) || null;
 }
 function fillLocSelects(){
-  ["locSel","cloc"].forEach(id=>{
+  ["locSel","cloc","countLoc","countDest"].forEach(id=>{
     const sel=$(id); const keep=sel.value;
     sel.innerHTML = '<option value="">Select location…</option>';
     S.locs.forEach(l=>{
@@ -492,6 +571,8 @@ async function connect(){
     detectFields();
     const box = S.locs.find(l => /borrowbox/i.test(l.path));
     if(box) setTarget(box.id);
+    const moving = S.locs.find(l => /working\s*\/?\s*moving/i.test(l.path));
+    if(moving && !$("countDest").value) $("countDest").value = moving.id;
     const us=$("cunit"); us.innerHTML="";
     S.units.forEach(u=>{ const o=document.createElement("option"); o.value=u.id; o.textContent=u.unit; us.appendChild(o); });
     const dl=$("suppList"); dl.innerHTML="";
@@ -508,7 +589,9 @@ async function connect(){
 }
 
 /* ---------- Scanner ---------- */
-let stream=null, running=false, detector=null, lastCode="", lastAt=0, sink=null;
+let stream=null, running=false, detector=null, sink=null;
+let keepScanning=false;      // inventory: the camera stays on between bottles
+const lastSeen = new Map();  // code -> last time it was in view
 
 const scanner = document.createElement("div");
 scanner.className="scanner";
@@ -523,6 +606,38 @@ function mountScanner(slotId){
   if(scanner.parentElement !== slot) slot.appendChild(scanner);
 }
 
+const SCAN_FORMATS = ["code_128","code_39","ean_13","ean_8","qr_code","codabar","itf","upc_a","upc_e"];
+let builtInScanner = false;
+function loadScript(src){
+  return new Promise((ok,fail)=>{
+    const s=document.createElement("script"); s.src=src; s.onload=ok;
+    s.onerror=()=>{ s.remove(); fail(new Error("scanner could not be loaded")); };
+    document.head.appendChild(s);
+  });
+}
+// Android Chrome reads barcodes natively. iPhones (every iOS browser) don't,
+// so they get a bundled reader, downloaded only there and only when needed.
+async function getDetector(){
+  if(detector) return detector;
+  if("BarcodeDetector" in window){
+    try{
+      const can = await window.BarcodeDetector.getSupportedFormats();
+      if(can.includes("qr_code") && can.includes("code_128")){
+        builtInScanner = true;
+        return detector = new window.BarcodeDetector({formats:SCAN_FORMATS});
+      }
+    }catch(e){}
+  }
+  $("scanLbl").textContent = "Loading scanner…";
+  if(!window.BarcodeDetectionAPI) await loadScript("vendor/barcode-detector.js");
+  const lib = window.BarcodeDetectionAPI;
+  await lib.prepareZXingModule({
+    overrides:{ locateFile:(path,prefix)=> path.endsWith(".wasm") ? new URL("vendor/"+path, document.baseURI).href : prefix+path },
+    fireImmediately:true
+  });
+  return detector = new lib.BarcodeDetector({formats:SCAN_FORMATS});
+}
+
 async function camStart(){
   if(running) return camStop();
   const lbl = $("scanLbl");
@@ -534,17 +649,17 @@ async function camStart(){
     lbl.textContent = "Browser does not provide camera access";
     return;
   }
-  if(!("BarcodeDetector" in window)){
-    lbl.textContent = "Barcode detection unavailable — please type instead";
-    return;
-  }
+  const btn = $("btnCam"); btn.disabled = true;
   try{
-    detector = detector || new window.BarcodeDetector({formats:["code_128","code_39","ean_13","ean_8","qr_code","codabar","itf","upc_a","upc_e"]});
-    stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"}}});
+    try{ await getDetector(); }
+    catch(e){ lbl.textContent = "Scanner could not be loaded — check the connection, or type instead"; return; }
+    const video = {facingMode:{ideal:"environment"}};
+    if(!builtInScanner) Object.assign(video, {width:{ideal:1280}, height:{ideal:720}});
+    stream = await navigator.mediaDevices.getUserMedia({video});
     const v = $("vid"); v.srcObject = stream; await v.play();
     $("vp").classList.add("on"); $("btnCam").textContent="Stop camera";
     lbl.textContent="Hold code inside the frame";
-    running = true; loop();
+    lastSeen.clear(); running = true; loop();
   }catch(e){
     const n = e && e.name ? e.name : "";
     lbl.textContent =
@@ -553,7 +668,7 @@ async function camStart(){
       n==="NotReadableError" ? "Camera is in use by another app" :
       n==="SecurityError"    ? "Blocked by the browser (security context)" :
       "Camera error: " + (n || e.message || "unknown");
-  }
+  }finally{ btn.disabled = false; }
 }
 function camStop(){
   running=false;
@@ -565,11 +680,15 @@ async function loop(){
   try{
     const codes = await detector.detect($("vid"));
     if(codes && codes.length){
-      const val = (codes[0].rawValue||"").trim();
       const now = Date.now();
-      if(val && !(val===lastCode && now-lastAt < 2500)){
-        lastCode=val; lastAt=now;
-        handleCode(val);
+      for(const c of (keepScanning ? codes : codes.slice(0,1))){
+        const val = (c.rawValue||"").trim();
+        if(!val) continue;
+        const fresh = !(now-(lastSeen.get(val)||0) < 2500);
+        // While counting, a bottle held in view keeps refreshing its time stamp
+        // so it is reported once, not every 2.5 seconds.
+        if(fresh || keepScanning) lastSeen.set(val, now);
+        if(fresh) handleCode(val);
       }
     }
   }catch(e){}
@@ -578,7 +697,7 @@ async function loop(){
 function handleCode(code){
   const m = scanner.querySelector("#man");
   if(m) m.value = code;
-  if(running) camStop();
+  if(running && !keepScanning) camStop();
   if(sink) sink(code);
 }
 
@@ -837,7 +956,7 @@ function buildLendNote(person, prevPath, dateStr, phone, lab){
 function parseLendNote(text){
   const lines = String(text||"").split("\n");
   const first = lines[0] || "";
-  const m = /^\[(?:Checkout|Ausleihe)\]\s*(.*?)\s*·\s*([\d-]+)\s*·\s*(?:previously|vorher):\s*([^·]+?)(?:\s*·\s*(?:ext|Tel):\s*(\d+))?(?:\s*·\s*(?:lab|Labor):\s*([\d.]+))?\s*$/i.exec(first);
+  const m = /^\[(?:Checkout|Ausleihe|Missing)\]\s*(.*?)\s*·\s*([\d-]+)\s*·\s*(?:previously|vorher):\s*([^·]+?)(?:\s*·\s*(?:ext|Tel):\s*(\d+))?(?:\s*·\s*(?:lab|Labor):\s*([\d.]+))?\s*$/i.exec(first);
   if(!m) return null;
   return { person:m[1], date:m[2], locPath:m[3].trim(), phone:m[4]||"", lab:m[5]||"", rest: lines.slice(1).join("\n") };
 }
@@ -964,6 +1083,8 @@ async function stageLendCode(code){
     const d = await api("/search/execute", {inventory:S.user.inventory, type:"barcode", contents:code});
     const c = (d.containers||[])[0];
     if(!c){ logAdd("lendLog", false, "No container for this code", code); beep(false); return; }
+    // The search may omit the comment, depending on the table layout; booking rewrites it.
+    if(!("comments" in c)) c.comments = realComment((await loadContainer(c.id)).comments);
 
     let parsed = null;
     if(S.mode === "in"){
@@ -1079,9 +1200,219 @@ function resetNewItemForm(){
   clearMsg($("addMsg"));
 }
 
+/* ---------- Inventory (count a box) ---------- */
+// Counting only ticks bottles off on this phone. ChemInventory is changed
+// solely when missing bottles are confirmed, or a misplaced one is moved in,
+// so an interrupted count never leaves bottles booked in the wrong place.
+let count = null;       // {box, items:[{c,found}], extras:[{code,c,state,info}], review, busy}
+const COUNT_MAX_AGE = 24*60*60*1000;
+const sameCode = (a,b)=> String(a||"").trim().toLowerCase() === String(b||"").trim().toLowerCase();
+const locById = id => S.locs.find(l=> String(l.id)===String(id)) || null;
+const realComment = t => (t==null || t==="None") ? "" : String(t);
+
+function countSay(text, kind){ const m=$("countMsg"); if(text) msg(m, text, kind); else clearMsg(m); }
+
+function saveCount(){
+  if(!count) return;
+  store.set("ci.count", {box:count.box.id, path:count.box.path, at:Date.now(),
+    found:count.items.filter(i=>i.found).map(i=>i.c.id)});
+}
+function savedCount(){
+  const s = store.get("ci.count", null);
+  return s && s.found && s.found.length && Date.now()-s.at < COUNT_MAX_AGE ? s : null;
+}
+
+// Box listings follow the user's table layout and may lack columns, so a
+// single container is always re-read in full before anything is written.
+async function loadContainer(id){
+  const d = await api("/container/information/load", {containerid:id});
+  return Object.assign({}, d, {name: d.containername || d.name});
+}
+async function moveContainer(id, locId){
+  const done = await api("/container/move", {containerid:[id], destinationid:locId});
+  if(Array.isArray(done) && !done.map(String).includes(String(id))) throw new Error("ChemInventory did not move this bottle");
+}
+async function saveComment(id, text){
+  await api("/container/information/save", {containerid:id, field:"comments", newvalue:text});
+}
+
+async function startCount(locId){
+  const box = locById(locId);
+  if(!box || (count && count.busy)) return;
+  if(!S.token || !S.user){ countSay("Not connected — sign in under Access first.","err"); beep(false); return; }
+  countSay("Loading "+box.path+"…","good");
+  try{
+    const d = await api("/location/containers/get", {locationid:Number(box.id)});
+    let list = Object.values((d && d.containers) || {});
+    if(list.some(c=> !("barcode" in c))) list = await Promise.all(list.map(c=> "barcode" in c ? c : loadContainer(c.id)));
+    list.sort((a,b)=> String(a.name).localeCompare(String(b.name),"en"));
+    const s = savedCount();
+    const before = s && String(s.box)===String(box.id) ? s.found.map(String) : [];
+    count = {box, items:list.map(c=>({c, found:before.includes(String(c.id))})), extras:[], review:false, busy:false};
+    if(!list.length) countSay("ChemInventory lists nothing in this box. Scan bottles to move them in.","good");
+    else if(before.length) countSay("Continuing — bottles counted earlier are still ticked.","good");
+    else countSay("Take all "+list.length+" bottle"+(list.length>1?"s":"")+" out of the box, then scan each one as you put it back.","good");
+    beep(true);
+  }catch(err){ countSay(String(err.message||err),"err"); beep(false); }
+  renderCount();
+}
+
+async function countScan(code){
+  code = code.trim();
+  if(count && count.busy) return;
+  const loc = S.locs.find(l=> l.barcode && sameCode(l.barcode, code));
+  if(!count){
+    if(loc) return startCount(loc.id);
+    countSay("Scan or choose a box first.","err"); beep(false); return;
+  }
+  if(loc){
+    if(String(loc.id)===String(count.box.id)) return;
+    countSay("Finish or cancel "+count.box.path+" before starting "+loc.path+".","err"); beep(false); return;
+  }
+  const hits = count.items.filter(i=> i.c.barcode && sameCode(i.c.barcode, code));
+  if(hits.length){
+    const open = hits.find(i=>!i.found);
+    if(!open){ countSay("Already counted: "+hits[0].c.name,"good"); return; }
+    open.found = true; saveCount(); countSay("✓ "+open.c.name,"good"); beep(true); renderCount(); return;
+  }
+  if(count.extras.some(x=> sameCode(x.code, code))) return;
+  const run = count, x = {code, c:null, state:"look", info:"Looking up…"};
+  run.extras.unshift(x); renderCount();
+  try{
+    const d = await api("/search/execute", {inventory:S.user.inventory, type:"barcode", contents:code});
+    const list = Object.values((d && d.containers) || {});
+    x.c = list.find(c=> sameCode(c.barcode, code)) || (list.length===1 && !("barcode" in list[0]) ? list[0] : null);
+    if(x.c){
+      const from = locById(x.c.location);
+      x.state = "ask"; x.info = "Listed in: " + (from ? from.path : (x.c.locationtext || "unknown location"));
+      if(count===run){ countSay(x.c.name+" belongs somewhere else — see below.","err"); beep(false); }
+    } else { x.state="unknown"; x.info="Not in ChemInventory (maybe a manufacturer's barcode)"; }
+  }catch(err){ x.state="fail"; x.info=String(err.message||err); if(count===run) beep(false); }
+  if(count===run) renderCount();
+}
+
+async function moveExtraHere(x){
+  const run = count; if(!run || run.busy || x.state!=="ask") return;
+  x.state="busy"; renderCount();
+  try{
+    const full = await loadContainer(x.c.id);
+    await moveContainer(x.c.id, run.box.id);
+    const note = parseLendNote(full.comments);
+    let warn = "";
+    if(note){
+      try{
+        await saveComment(x.c.id, note.rest);
+        await writeField(x.c.id, S.cfWho, ""); await writeField(x.c.id, S.cfWhen, "");
+      }catch(e){ warn = " — but the old note could not be cleared"; }
+    }
+    run.items.push({c:Object.assign({}, x.c, {location:run.box.id, barcode:x.code}), found:true});
+    run.extras = run.extras.filter(y=>y!==x);
+    if(count===run){ saveCount(); countSay("Moved here: "+x.c.name+warn, warn?"err":"good"); beep(!warn); }
+  }catch(err){ x.state="ask"; x.info=String(err.message||err); beep(false); }
+  if(count===run) renderCount();
+}
+
+async function finishCount(){
+  const run = count; if(!run || run.busy) return;
+  const missing = run.items.filter(i=>!i.found);
+  const dest = locById($("countDest").value);
+  if(missing.length && !dest){ countSay("Choose where the missing bottles should be booked.","err"); beep(false); return; }
+  if(dest && String(dest.id)===String(run.box.id)){ countSay("The missing bottles can't be booked into the same box.","err"); beep(false); return; }
+  run.busy = true; renderCount();
+  const day = new Date().toISOString().slice(0,10), failed = []; let moved = 0, elsewhere = 0;
+  for(const i of missing){
+    countSay("Booking "+(moved+elsewhere+failed.length+1)+" of "+missing.length+"…","good");
+    try{
+      const full = await loadContainer(i.c.id);
+      if(String(full.location)!==String(run.box.id)){ i.found = true; elsewhere++; continue; }
+      const old = realComment(full.comments);
+      const note = "[Missing] inventory · "+day+" · previously: "+run.box.path;
+      await saveComment(i.c.id, note + (old ? "\n"+old : ""));
+      try{ await moveContainer(i.c.id, dest.id); }
+      catch(e){ await saveComment(i.c.id, old); throw e; }
+      i.gone = true; moved++;
+    }catch(err){ failed.push(i.c.name+": "+(err.message||err)); }
+  }
+  run.busy = false;
+  run.items = run.items.filter(i=>!i.gone);
+  run.moved = (run.moved||0) + moved;
+  if(failed.length){
+    countSay(failed.length+" could not be booked — "+failed[0],"err"); beep(false); renderCount(); return;
+  }
+  const found = run.items.length - elsewhere;
+  const log = store.get("ci.countlog", []);
+  log.unshift({at:Date.now(), path:run.box.path, found, missing:run.moved, elsewhere});
+  store.set("ci.countlog", log.slice(0,60));
+  store.del("ci.count"); count = null;
+  countSay("Done: "+run.box.path+" — "+found+" found, "+run.moved+" missing"+(elsewhere?", "+elsewhere+" moved by someone else meanwhile":"")+". Scan the next box.","good");
+  beep(true); renderCount();
+}
+
+function cancelCount(){
+  if(!count || count.busy) return;
+  const n = count.items.filter(i=>i.found).length;
+  if(n && !confirm("Cancel this box? The "+n+" ticks will be discarded. Nothing has been marked as missing.")) return;
+  store.del("ci.count"); count = null; countSay(""); renderCount();
+}
+
+function renderCount(){
+  const on = !!count;
+  $("countPick").style.display = on ? "none" : "block";
+  $("countRun").style.display = on ? "block" : "none";
+  const s = on ? null : savedCount();
+  $("btnCountResume").style.display = s ? "block" : "none";
+  if(s) $("btnCountResume").textContent = "Continue "+s.path+" ("+s.found.length+" counted)";
+
+  const log = store.get("ci.countlog", []);
+  $("countLog").innerHTML = log.length ? log.map(e=>
+    '<li><span class="mark '+(e.missing?"bad":"ok")+'">'+(e.missing?"!":"✓")+'</span><span class="body"><span>'+esc(e.path)+
+    '</span><br><span class="bc">'+e.found+' found · '+e.missing+' missing</span></span><span class="t">'+
+    new Date(e.at).toLocaleDateString("en-GB",{day:"2-digit",month:"2-digit"})+'</span></li>').join("")
+    : '<li class="empty-state">No box counted on this phone yet.</li>';
+  if(!on) return;
+
+  const items = count.items, open = items.filter(i=>!i.found), n = items.length - open.length;
+  $("countName").textContent = count.box.path;
+  $("countNum").textContent = n+"/"+items.length;
+
+  $("countExtraCard").style.display = count.extras.length ? "block" : "none";
+  const ex = $("countExtras"); ex.innerHTML = "";
+  count.extras.forEach(x=>{
+    const li = document.createElement("li");
+    li.innerHTML = '<span class="mark '+(x.c?"bad":"")+'">'+(x.c?"!":"?")+'</span><span class="body"><span>'+esc(x.c?x.c.name:x.code)+
+      '</span><br><span class="bc">'+(x.c?esc(x.code)+" · ":"")+esc(x.info)+'</span></span>';
+    const b = document.createElement("button"); b.className="ghost"; b.type="button";
+    if(x.c){ b.textContent = x.state==="busy" ? "Moving…" : "Move here"; b.disabled = x.state==="busy"||count.busy; b.onclick = ()=> moveExtraHere(x); }
+    else { b.textContent = "Dismiss"; b.disabled = x.state==="look"; b.onclick = ()=>{ if(count){ count.extras = count.extras.filter(y=>y!==x); renderCount(); } }; }
+    li.appendChild(b); ex.appendChild(li);
+  });
+
+  const ul = $("countList"); ul.innerHTML = "";
+  open.concat(items.filter(i=>i.found)).forEach(i=>{
+    const li = document.createElement("li"), b = document.createElement("button");
+    b.className = "tick"; b.type = "button"; b.disabled = count.busy;
+    b.setAttribute("aria-pressed", String(i.found));
+    b.innerHTML = '<span class="mark '+(i.found?"ok":"")+'">'+(i.found?"✓":"○")+'</span><span class="body"><span>'+esc(i.c.name)+
+      '</span><br><span class="bc">'+esc(i.c.barcode||"no barcode — tap to tick")+(i.c.size?" · "+esc(i.c.size)+" "+esc(i.c.unit||""):"")+'</span></span>';
+    b.onclick = ()=>{ i.found = !i.found; saveCount(); renderCount(); };
+    li.appendChild(b); ul.appendChild(li);
+  });
+
+  $("countReview").style.display = count.review ? "block" : "none";
+  $("countButtons").style.display = count.review ? "none" : "flex";
+  $("countDestField").style.display = open.length ? "block" : "none";
+  $("countReviewText").textContent = !open.length ? "Everything is accounted for."
+    : (n ? "" : "Nothing has been counted yet! ") + open.length+" of "+items.length+" not found. They will be booked to the location below, with a note that they came from this box. Nothing is deleted.";
+  const go = $("btnCountFinish");
+  go.textContent = open.length ? "Book "+open.length+" as missing" : "Finish box";
+  go.disabled = $("btnCountBack").disabled = count.busy;
+}
+
 /* ---------- Tabs ---------- */
 function show(p){
-  ["setup","lend","new"].forEach(k=>{
+  if(running) camStop();
+  keepScanning = p==="count";
+  ["setup","lend","new","count"].forEach(k=>{
     $("p-"+k).classList.toggle("on", k===p);
     $("tab-"+k).setAttribute("aria-selected", String(k===p));
   });
@@ -1099,7 +1430,8 @@ function show(p){
       }
     };
   }
-  else { camStop(); sink=null; }
+  else if(p==="count"){ mountScanner("countSlot"); sink = countScan; renderCount(); }
+  else { sink=null; }
 }
 document.querySelectorAll("nav button").forEach(b=> b.onclick = ()=> show(b.dataset.p));
 
@@ -1119,6 +1451,12 @@ $("btnConfirmPending").onclick = confirmPending;
 $("btnCancelPending").onclick = cancelPending;
 setMode("out");
 $("btnAdd").onclick = addContainer;
+$("countLoc").onchange = e => { const id=e.target.value; e.target.value=""; if(id) startCount(id); };
+$("btnCountResume").onclick = ()=>{ const s=savedCount(); if(s) startCount(s.box); };
+$("btnCountCancel").onclick = cancelCount;
+$("btnCountReview").onclick = ()=>{ if(count){ count.review=true; renderCount(); } };
+$("btnCountBack").onclick = ()=>{ if(count){ count.review=false; renderCount(); } };
+$("btnCountFinish").onclick = finishCount;
 scanner.querySelector("#btnCam").onclick = camStart;
 scanner.querySelector("#man").addEventListener("keydown", e=>{
   if(e.key==="Enter"){
@@ -1138,8 +1476,15 @@ let deferredInstallPrompt = null;
 function isStandalone(){
   return window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true;
 }
+const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform==="MacIntel" && navigator.maxTouchPoints>1);
 function updateInstallUI(){
   const btn = $("btnInstall"), hint = $("installHint");
+  if(isIOS && !isStandalone()){
+    btn.style.display = "none";
+    hint.style.marginTop = "0";
+    hint.textContent = "On iPhone: open this page in Safari, tap the Share button, then \"Add to Home Screen\". Open the app from there and enter the token once — the icon keeps its own storage.";
+    return;
+  }
   if(isStandalone()){
     btn.textContent = "Already installed";
     btn.disabled = true;
