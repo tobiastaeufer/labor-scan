@@ -154,6 +154,8 @@ video{width:100%;height:100%;object-fit:cover;display:block}
 .tick[aria-pressed="true"]{color:var(--muted)}
 
 .lid{font-family:var(--mono);font-size:54px;font-weight:700;line-height:1.05;color:var(--amber);letter-spacing:.02em;margin:0 0 6px;word-break:break-word}
+.check{display:flex;gap:10px;align-items:flex-start;margin:12px 0 0;color:var(--ink);font-size:14.5px;cursor:pointer}
+.check input{width:20px;height:20px;flex:none;margin:0;accent-color:var(--amber)}
 .lidtext{font-size:14.5px;margin:0 0 11px}
 .newcode{font-family:var(--mono);font-size:19px;padding:11px;border:1px dashed var(--line);border-radius:9px;text-align:center;margin-bottom:11px}
 .newcode.empty{font-size:14px;color:var(--muted)}
@@ -391,7 +393,8 @@ video{width:100%;height:100%;object-fit:cover;display:block}
         <label for="countLoc">Scan the box — or choose it here</label>
         <select id="countLoc"><option value="">…</option></select>
       </div>
-      <p class="hint">Counting only ticks bottles off. Nothing changes in ChemInventory until you confirm what is missing.</p>
+      <label class="check" for="countLids"><input type="checkbox" id="countLids"><span>Check lid numbers</span></label>
+      <p class="hint" id="countHint"></p>
     </div>
   </div>
 
@@ -402,6 +405,24 @@ video{width:100%;height:100%;object-fit:cover;display:block}
         <div class="v" id="countName"></div>
       </div>
       <div class="count"><span id="countNum">0/0</span><small>found</small></div>
+    </div>
+
+    <div class="card" id="countLidCard" style="display:none">
+      <p class="eyebrow" id="countLidHead"></p>
+      <p class="lid" id="countLid"></p>
+      <p class="lidtext" id="countLidText"></p>
+      <div class="field" id="countLidEdit">
+        <label for="countLidInput">Which number is on the lid?</label>
+        <div class="row">
+          <input id="countLidInput" class="code" inputmode="numeric" autocomplete="off">
+          <button class="ghost" id="btnCountLidSave" style="flex:none">Save number</button>
+        </div>
+      </div>
+      <button class="act" id="btnCountLidOk"></button>
+      <div class="row" style="margin-top:8px">
+        <button class="ghost" id="btnCountLidOther">Other number on lid</button>
+        <button class="ghost" id="btnCountLidSkip">Skip</button>
+      </div>
     </div>
 
     <div class="card" id="countExtraCard" style="display:none">
@@ -1528,7 +1549,8 @@ function resetNewItemForm(){
 // Counting only ticks bottles off on this phone. ChemInventory is changed
 // solely when missing bottles are confirmed, or a misplaced one is moved in,
 // so an interrupted count never leaves bottles booked in the wrong place.
-let count = null;       // {box, items:[{c,found}], extras:[{code,c,state,info}], review, busy}
+// Lid numbers are the exception: each one is saved as soon as it is settled.
+let count = null;       // {box, items:[{c,found,lid}], extras:[{code,c,state,info}], lids, lidq, review, busy}
 const COUNT_MAX_AGE = 24*60*60*1000;
 const sameCode = (a,b)=> String(a||"").trim().toLowerCase() === String(b||"").trim().toLowerCase();
 const locById = id => S.locs.find(l=> String(l.id)===String(id)) || null;
@@ -1539,7 +1561,8 @@ function countSay(text, kind){ const m=$("countMsg"); if(text) msg(m, text, kind
 function saveCount(){
   if(!count) return;
   store.set("ci.count", {box:count.box.id, path:count.box.path, at:Date.now(),
-    found:count.items.filter(i=>i.found).map(i=>i.c.id)});
+    found:count.items.filter(i=>i.found).map(i=>i.c.id),
+    lids:count.items.filter(i=>lidOk(i)).map(i=>[i.c.id, i.lid.n])});
 }
 function savedCount(){
   const s = store.get("ci.count", null);
@@ -1564,6 +1587,7 @@ async function startCount(locId){
   const box = locById(locId);
   if(!box || (count && count.busy)) return;
   if(!S.token || !S.user){ countSay("Not connected — sign in under Access first.","err"); beep(false); return; }
+  if($("countLids").checked && !S.cfLid){ countSay("ChemInventory has no container field called \"Lid number\", so lid numbers can't be checked. Switch that off to count.","err"); beep(false); return; }
   countSay("Loading "+box.path+"…","good");
   try{
     const d = await api("/location/containers/get", {locationid:Number(box.id)});
@@ -1571,8 +1595,10 @@ async function startCount(locId){
     if(list.some(c=> !("barcode" in c))) list = await Promise.all(list.map(c=> "barcode" in c ? c : loadContainer(c.id)));
     list.sort((a,b)=> String(a.name).localeCompare(String(b.name),"en"));
     const s = savedCount();
-    const before = s && String(s.box)===String(box.id) ? s.found.map(String) : [];
-    count = {box, items:list.map(c=>({c, found:before.includes(String(c.id))})), extras:[], review:false, busy:false};
+    const same = s && String(s.box)===String(box.id), before = same ? s.found.map(String) : [];
+    const settled = new Map(same && s.lids ? s.lids.map(x=>[String(x[0]), x[1]]) : []);
+    count = {box, items:list.map(c=>{ const id=String(c.id); return {c, found:before.includes(id), lid:settled.has(id) ? {state:"ok", n:settled.get(id)} : null}; }),
+      extras:[], lids:$("countLids").checked && !!S.cfLid, lidq:[], review:false, busy:false};
     if(!list.length) countSay("ChemInventory lists nothing in this box. Scan bottles to move them in.","good");
     else if(before.length) countSay("Continuing — bottles counted earlier are still ticked.","good");
     else countSay("Take all "+list.length+" bottle"+(list.length>1?"s":"")+" out of the box, then scan each one as you put it back.","good");
@@ -1593,11 +1619,15 @@ async function countScan(code){
     if(String(loc.id)===String(count.box.id)) return;
     countSay("Finish or cancel "+count.box.path+" before starting "+loc.path+".","err"); beep(false); return;
   }
+  if(count.lidq.length){
+    if(sameCode(count.lidq[0].c.barcode, code)) return;
+    countSay("First finish the lid number of "+count.lidq[0].c.name+", then scan the next bottle.","err"); beep(false); return;
+  }
   const hits = count.items.filter(i=> !isBlank(i.c.barcode) && sameCode(i.c.barcode, code));
   if(hits.length){
     const open = hits.find(i=>!i.found);
     if(!open){ countSay("Already counted: "+hits[0].c.name,"good"); return; }
-    open.found = true; saveCount(); countSay("✓ "+open.c.name,"good"); beep(true); renderCount(); return;
+    open.found = true; saveCount(); countSay("✓ "+open.c.name,"good"); beep(true); renderCount(); askLid(count, open); return;
   }
   if(count.extras.some(x=> sameCode(x.code, code))) return;
   const run = count, x = {code, c:null, state:"look", info:"Looking up…"};
@@ -1629,15 +1659,114 @@ async function moveExtraHere(x){
         await writeField(x.c.id, S.cfWho, ""); await writeField(x.c.id, S.cfWhen, "");
       }catch(e){ warn = " — but the old note could not be cleared"; }
     }
-    run.items.push({c:Object.assign({}, x.c, {location:run.box.id, barcode:x.code}), found:true});
+    const item = {c:Object.assign({}, x.c, {location:run.box.id, barcode:x.code}), found:true, lid:null};
+    run.items.push(item);
     run.extras = run.extras.filter(y=>y!==x);
-    if(count===run){ saveCount(); countSay("Moved here: "+x.c.name+warn, warn?"err":"good"); beep(!warn); }
+    if(count===run){ saveCount(); countSay("Moved here: "+x.c.name+warn, warn?"err":"good"); beep(!warn); askLid(run, item); }
   }catch(err){ x.state="ask"; x.info=String(err.message||err); beep(false); }
   if(count===run) renderCount();
 }
 
+/* Lid numbers while counting */
+const lidOk = i => !!i.lid && i.lid.state==="ok";
+const realCas = c => /^\d{2,7}-\d{2}-\d$/.test(String(c||"").trim()) ? String(c).trim() : "";
+const lidOf = c => isBlank(c[lidKey()]) ? "" : String(c[lidKey()]).trim();
+const saveLid = (id,n) => api("/container/information/save", {containerid:id, field:lidKey(), newvalue:n});
+
+async function searchFull(type, contents, max){
+  const d = await api("/search/execute", {inventory:S.user.inventory, type, contents:String(contents)}), out = [];
+  await eachOf(Object.values((d && d.containers) || {}).slice(0,max), 6, async c=>{ out.push(await loadContainer(c.id)); });
+  return out;
+}
+const isOtherChemical = (a,b)=> realCas(a.cas) && realCas(b.cas) ? realCas(a.cas)!==realCas(b.cas) : String(a.substance)!==String(b.substance);
+
+// A new number is saved straight away, before it is written on the lid, so that
+// people counting at the same time never get the same one. Whoever finds another
+// chemical on the number after saving gives it back and retries a moment later:
+// the last one to save always sees the other, so no number is kept twice.
+async function reserveLid(full, first){
+  const from = Math.max(Number(first), store.get("ci.lidHint",0));
+  for(let k=0; k<8; k++){
+    const n = await nextFreeLid(from);
+    await saveLid(full.id, String(n));
+    const rival = (await searchFull("cf-text-"+S.cfLid, n, 12)).some(o=> lidOf(o)===String(n) && String(o.id)!==String(full.id) && isOtherChemical(o, full));
+    if(!rival){ store.set("ci.lidHint", n); return String(n); }
+    await saveLid(full.id, "");
+    await new Promise(ok=> setTimeout(ok, Math.random()*600*(k+1)));
+  }
+  throw new Error("No free number found, please try again");
+}
+async function lidFor(id){
+  const full = await loadContainer(id), own = lidOf(full), cas = realCas(full.cas);
+  const note = realComment(full.comments).match(CHECK_NOTE);
+  if(own) return {state:"check", n:own, why: note ? note[0].replace(/^CHECK lid number:\s*/,"Please look closely: ").replace(/;\s*$/,"") : "If nothing is written there yet, write it on now."};
+  if(!cas) return {state:"ask", n:"", why:"No CAS number in ChemInventory, so the number can't be looked up. Type it in or skip."};
+  const list = await numberList(cas);
+  if(list.number) return {state:"write", n:String(list.number), why:"Number from the group's list."};
+  const twin = (await searchFull("cas", cas, 40)).find(c=> realCas(c.cas)===cas && lidOf(c));
+  if(twin) return {state:"write", n:lidOf(twin), why:"Same number as your other bottles of this chemical."};
+  return {state:"write", n:await reserveLid(full, list.next), fresh:true, why:"New chemical — this number is now reserved for it."};
+}
+async function askLid(run, i){
+  if(!run.lids || lidOk(i) || run.lidq.includes(i)) return;
+  run.lidq.push(i); i.lid = {state:"look", n:""}; renderCount();
+  i.job = i.job || lidFor(i.c.id).finally(()=>{ i.job = null; });
+  try{ i.lid = await i.job; }
+  catch(e){ i.lid = {state:"ask", n:"", why:"The number could not be looked up ("+(e.message||e)+"). Type it in or skip."}; }
+  if(count!==run) return;
+  renderCount();
+  if(run.lidq[0]===i) $("countLidCard").scrollIntoView({block:"nearest", behavior:"smooth"});   // the camera may have pushed it off screen
+}
+function dropLid(run, i){
+  const first = run.lidq[0]===i; run.lidq = run.lidq.filter(y=>y!==i); lastSeen.clear();
+  if(first && !run.lidq.length && count===run) window.scrollTo({top:0, behavior:"smooth"});
+}
+async function settleLid(typed){
+  const run = count, i = run && run.lidq[0]; if(!i || run.busy || !i.lid || i.lid.state==="look" || i.lid.busy) return;
+  const L = i.lid, n = typed==null ? L.n : typed.trim();
+  if(!/^\d+$/.test(n)){ countSay("Enter the lid number (digits only).","err"); beep(false); return; }
+  L.busy = true; renderCount();
+  try{
+    const full = await loadContainer(i.c.id);
+    if(typed!=null && n!==L.n){
+      const other = (await searchFull("cf-text-"+S.cfLid, n, 12)).find(o=> lidOf(o)===n && isOtherChemical(o, full));
+      if(other && !confirm("Number "+n+" belongs to "+other.name+". Save it for "+i.c.name+" anyway?")){ L.busy = false; renderCount(); return; }
+    }
+    if(lidOf(full)!==n) await saveLid(i.c.id, n);
+    const text = realComment(full.comments);
+    if(CHECK_NOTE.test(text)) await saveComment(i.c.id, text.replace(CHECK_NOTE,""));
+    i.lid = {state:"ok", n}; dropLid(run, i);
+    if(count===run){ saveCount(); countSay("✓ No. "+n+" — "+i.c.name,"good"); beep(true); }
+  }catch(err){ L.busy = false; if(count===run) countSay(String(err.message||err),"err"); beep(false); }
+  if(count===run) renderCount();
+}
+async function skipLid(){
+  const run = count, i = run && run.lidq[0]; if(!i || run.busy || i.lid.state==="look" || i.lid.busy) return;
+  const L = i.lid; L.busy = true; renderCount();
+  try{
+    if(L.fresh && lidOf(await loadContainer(i.c.id))===L.n) await saveLid(i.c.id, "");   // give the reserved number back
+    i.lid = {state:"skip", n:""}; dropLid(run, i);
+    if(count===run) countSay("Lid number skipped: "+i.c.name,"good");
+  }catch(err){ L.busy = false; if(count===run) countSay(String(err.message||err),"err"); beep(false); }
+  if(count===run) renderCount();
+}
+function renderLid(){
+  const i = count.lidq[0], L = i && i.lid; $("countLidCard").style.display = i ? "block" : "none"; if(!i) return;
+  const look = L.state==="look", ask = L.state==="ask" || L.edit, off = look || L.busy || count.busy;
+  $("countLidHead").textContent = look ? "Looking up the lid number…" : L.state==="check" ? "The lid should say" : L.state==="ask" ? "Lid number" : "Write this number on the lid";
+  $("countLid").textContent = look ? "…" : L.n || "no number";
+  $("countLidText").innerHTML = "<b>"+esc(i.c.name)+"</b>"+(L.why ? "<br>"+esc(L.why) : "");
+  $("countLidEdit").style.display = ask ? "block" : "none";
+  if($("countLidInput").dataset.id!==String(i.c.id)){ $("countLidInput").dataset.id = i.c.id; $("countLidInput").value = ""; }
+  $("btnCountLidOk").style.display = L.state==="ask" ? "none" : "block";
+  $("btnCountLidOk").textContent = L.state==="check" ? "Correct" : "Done — it's on the lid";
+  $("btnCountLidOther").style.display = ask ? "none" : "block";
+  ["btnCountLidOk","btnCountLidOther","btnCountLidSkip","btnCountLidSave"].forEach(id=> $(id).disabled = off);
+}
+
 async function finishCount(){
   const run = count; if(!run || run.busy) return;
+  if(run.lidq.length){ countSay("First finish the lid number of "+run.lidq[0].c.name+".","err"); beep(false); return; }
   const missing = run.items.filter(i=>!i.found);
   const dest = locById($("countDest").value);
   if(missing.length && !dest){ countSay("Choose where the missing bottles should be booked.","err"); beep(false); return; }
@@ -1682,6 +1811,9 @@ function cancelCount(){
 function renderCount(){
   const on = !!count;
   $("countPick").style.display = on ? "none" : "block";
+  $("countHint").textContent = $("countLids").checked
+    ? "After each scan the app shows the number for the lid and saves it in ChemInventory. New chemicals get the next free number. Missing bottles are only booked when you confirm them."
+    : "Counting only ticks bottles off. Nothing changes in ChemInventory until you confirm what is missing.";
   $("countRun").style.display = on ? "block" : "none";
   const s = on ? null : savedCount();
   $("btnCountResume").style.display = s ? "block" : "none";
@@ -1699,6 +1831,7 @@ function renderCount(){
   $("countName").textContent = count.box.path;
   $("countNum").textContent = n+"/"+items.length;
 
+  renderLid();
   $("countExtraCard").style.display = count.extras.length ? "block" : "none";
   const ex = $("countExtras"); ex.innerHTML = "";
   count.extras.forEach(x=>{
@@ -1717,9 +1850,18 @@ function renderCount(){
     b.className = "tick"; b.type = "button"; b.disabled = count.busy;
     b.setAttribute("aria-pressed", String(i.found));
     b.innerHTML = '<span class="mark '+(i.found?"ok":"")+'">'+(i.found?"✓":"○")+'</span><span class="body"><span>'+esc(i.c.name)+
-      '</span><br><span class="bc">'+(isBlank(i.c.barcode) ? "no barcode — tap to tick" : esc(i.c.barcode))+(i.c.size?" · "+esc(i.c.size)+" "+esc(i.c.unit||""):"")+'</span></span>';
-    b.onclick = ()=>{ i.found = !i.found; saveCount(); renderCount(); };
-    li.appendChild(b); ul.appendChild(li);
+      '</span><br><span class="bc">'+(isBlank(i.c.barcode) ? "no barcode — tap to tick" : esc(i.c.barcode))+(i.c.size?" · "+esc(i.c.size)+" "+esc(i.c.unit||""):"")+(lidOk(i)?" · no. "+esc(i.lid.n):"")+'</span></span>';
+    b.onclick = ()=>{
+      if(i.lid && i.lid.busy) return;
+      i.found = !i.found; if(!i.found) dropLid(count, i);
+      saveCount(); renderCount(); if(i.found) askLid(count, i);
+    };
+    li.appendChild(b);
+    if(count.lids && i.found && !lidOk(i) && !count.lidq.includes(i)){
+      const g = document.createElement("button"); g.className="ghost"; g.type="button"; g.textContent="Lid number"; g.disabled=count.busy;
+      g.onclick = ()=> askLid(count, i); li.appendChild(g);
+    }
+    ul.appendChild(li);
   });
 
   $("countReview").style.display = count.review ? "block" : "none";
@@ -1727,6 +1869,8 @@ function renderCount(){
   $("countDestField").style.display = open.length ? "block" : "none";
   $("countReviewText").textContent = !open.length ? "Everything is accounted for."
     : (n ? "" : "Nothing has been counted yet! ") + open.length+" of "+items.length+" not found. They will be booked to the location below, with a note that they came from this box. Nothing is deleted.";
+  const noLid = count.lids ? items.filter(i=>i.found && !lidOk(i)).length : 0;
+  if(noLid) $("countReviewText").textContent += " "+noLid+" counted bottle"+(noLid>1?"s have":" has")+" no checked lid number.";
   const go = $("btnCountFinish");
   go.textContent = open.length ? "Book "+open.length+" as missing" : "Finish box";
   go.disabled = $("btnCountBack").disabled = count.busy;
@@ -1780,7 +1924,17 @@ $("btnAdd").onclick = addContainer;
 $("countLoc").onchange = e => { const id=e.target.value; e.target.value=""; if(id) startCount(id); };
 $("btnCountResume").onclick = ()=>{ const s=savedCount(); if(s) startCount(s.box); };
 $("btnCountCancel").onclick = cancelCount;
-$("btnCountReview").onclick = ()=>{ if(count){ count.review=true; renderCount(); } };
+$("btnCountReview").onclick = ()=>{
+  if(!count) return;
+  if(count.lidq.length){ countSay("First finish the lid number of "+count.lidq[0].c.name+".","err"); beep(false); return; }
+  count.review=true; renderCount();
+};
+$("countLids").checked = store.get("ci.countLids", false);
+$("countLids").onchange = e => { store.set("ci.countLids", e.target.checked); renderCount(); };
+$("btnCountLidOk").onclick = ()=> settleLid();
+$("btnCountLidSave").onclick = ()=> settleLid($("countLidInput").value);
+$("btnCountLidOther").onclick = ()=>{ if(count && count.lidq[0]){ count.lidq[0].lid.edit = true; renderCount(); $("countLidInput").focus(); } };
+$("btnCountLidSkip").onclick = skipLid;
 $("btnCountBack").onclick = ()=>{ if(count){ count.review=false; renderCount(); } };
 $("btnCountFinish").onclick = finishCount;
 $("labSel").onchange = e => setLab(e.target.value); setLab(S.lab);
