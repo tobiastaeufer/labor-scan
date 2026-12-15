@@ -491,11 +491,20 @@ video{width:100%;height:100%;object-fit:cover;display:block}
       <button class="ghost" id="btnLabelRescan" style="width:100%;margin-top:8px">Scan another code</button>
       <div class="row" style="margin-top:8px">
         <button class="ghost" id="btnLabelSkip">Later</button>
-        <button class="ghost" id="btnLabelAbsent">Not in this box</button>
+        <button class="ghost" id="btnLabelAbsent">Bottle not found</button>
       </div>
       <button class="ghost" id="btnLabelEdit" style="width:100%;margin-top:8px">Lid shows a different number</button>
     </div>
-    <p class="hint" id="labelDone" style="margin:0 0 12px;font-size:14px"></p>
+    <div class="card" id="labelDone" style="font-size:14px;line-height:1.5"></div>
+    <div class="card">
+      <p class="eyebrow">A bottle in the box that is not on the list?</p>
+      <div class="row">
+        <input id="labelExtraQ" class="code" placeholder="Lid number or CAS" inputmode="text" autocomplete="off" spellcheck="false">
+        <button class="ghost" id="btnLabelExtra" style="flex:none">Find</button>
+      </div>
+      <p class="hint">Type the number on the lid, or the CAS number from the bottle's label.</p>
+      <ul class="log" id="labelExtraHits"></ul>
+    </div>
     <button class="ghost" id="btnLabelRedo" style="width:100%;margin-bottom:12px">Wrong code on the last bottle? Scan again</button>
     <div class="card">
       <p class="eyebrow">Still without a QR code — tap to choose</p>
@@ -678,7 +687,7 @@ async function connect(){
     detectFields();
     const box = S.locs.find(l => /borrowbox/i.test(l.path));
     if(box) setTarget(box.id);
-    const moving = S.locs.find(l => /working\s*\/?\s*moving/i.test(l.path));
+    const moving = movingLoc();
     if(moving && !$("countDest").value) $("countDest").value = moving.id;
     const us=$("cunit"); us.innerHTML="";
     S.units.forEach(u=>{ const o=document.createElement("option"); o.value=u.id; o.textContent=u.unit; us.appendChild(o); });
@@ -1158,7 +1167,7 @@ async function startLabel(locId){
   const box = locById(locId); if(!box || (label && label.busy)) return;
   if(!S.user){ labelSay("Not connected — sign in under Access first.","err"); return; }
   if(!S.cfLid){ labelSay("ChemInventory has no container field called \"Lid number\".","err"); return; }
-  label = null; renderLabel(); labelSay("Loading "+box.path+"…","good");
+  label = null; renderLabel(); $("labelExtraHits").innerHTML = ""; labelSay("Loading "+box.path+"…","good");
   try{
     const d = await api("/location/containers/get", {locationid:Number(box.id)});
     const list = Object.values((d && d.containers) || {}).filter(c=> !("barcode" in c) || isBlank(c.barcode));
@@ -1223,6 +1232,86 @@ async function labelConfirmLid(){
   }catch(err){ labelSay(String(err.message||err),"err"); beep(false); }
   L.busy = false; if(label===L) renderLabel();
 }
+// A bottle that can't be found is booked to Working/Moving straight away, with a
+// note saying where and when it was missed, so the box listing stays true.
+const movingLoc = ()=> S.locs.find(l=> /^working\s*\/?\s*moving$/i.test(l.path.trim())) || S.locs.find(l=> /working\s*\/?\s*moving/i.test(l.path)) || null;
+const stamp = d => d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")+" "+String(d.getHours()).padStart(2,"0")+":"+String(d.getMinutes()).padStart(2,"0");
+async function labelNotFound(){
+  const L = label, x = L && L.cur; if(!x || L.busy) return;
+  const dest = movingLoc();
+  if(!dest){ labelSay("There is no location called Working/Moving in ChemInventory.","err"); beep(false); return; }
+  if(!confirm("Book "+(x.lid ? "no. "+x.lid+" " : "")+x.c.name+" as not found?\n\nIt will be moved to "+dest.path+" with a note.")) return;
+  L.busy = true; renderLabel();
+  try{
+    const full = await loadContainer(x.c.id);
+    if(String(full.location)!==String(L.box.id)){
+      x.state = "gone"; labelSay(x.c.name+" was already moved somewhere else meanwhile — nothing changed.","good");
+    }else{
+      const old = realComment(full.comments);
+      await saveComment(x.c.id, "[Missing] Not found while labelling box "+L.box.path+" · "+stamp(new Date())+(old ? "\n"+old : ""));
+      try{ await moveContainer(x.c.id, dest.id); }
+      catch(e){ await saveComment(x.c.id, old); throw e; }
+      x.state = "absent"; labelSay("Moved to "+dest.path+": "+(x.lid ? "no. "+x.lid+" " : "")+x.c.name,"good"); beep(true);
+    }
+    labelNext();
+  }catch(err){ labelSay(String(err.message||err),"err"); beep(false); }
+  L.busy = false; if(label===L) renderLabel();
+}
+// Bottles that are in the box but not on the list: find them by lid number or
+// CAS, wherever ChemInventory has them, and move them in on request.
+async function labelFindExtra(){
+  const L = label, q = $("labelExtraQ").value.trim(), ul = $("labelExtraHits"); if(!L || L.busy) return;
+  const lid = /^\d+$/.test(q) ? q : "", cas = realCas(q);
+  if(!lid && !cas){ labelSay("Type the number on the lid, or a CAS number like 7087-68-5.","err"); beep(false); return; }
+  if(lid && !S.cfLid){ labelSay("ChemInventory has no container field called \"Lid number\".","err"); return; }
+  ul.innerHTML = '<li class="empty-state">Searching…</li>';
+  try{
+    const hits = lid ? (await searchFull("cf-text-"+S.cfLid, lid, 40)).filter(c=> lidOf(c)===lid)
+                     : (await searchFull("cas", cas, 40)).filter(c=> realCas(c.cas)===cas);
+    if(label!==L) return;
+    hits.sort((a,b)=> (String(b.location)===String(L.box.id)) - (String(a.location)===String(L.box.id)) || String(a.name).localeCompare(String(b.name)));
+    ul.innerHTML = "";
+    if(!hits.length){
+      ul.innerHTML = '<li><span class="mark bad">?</span><span class="body"><span>Nothing in ChemInventory with '+(lid ? "lid number "+esc(lid) : "CAS "+esc(cas))+
+        '.</span><br><span class="bc">'+(lid ? "Try the CAS number from the label." : "Add the bottle under New item.")+'</span></span></li>';
+      if(cas){ const b = document.createElement("button"); b.className="ghost"; b.type="button"; b.textContent="New item";
+        b.onclick = ()=>{ show("new"); $("cas").value = cas; findSubstance(); }; ul.firstChild.appendChild(b); }
+      return;
+    }
+    hits.forEach(c=>{
+      const here = String(c.location)===String(L.box.id), item = L.items.find(y=> String(y.c.id)===String(c.id)), from = locById(c.location);
+      const li = document.createElement("li");
+      li.innerHTML = '<span class="mark">'+(here?"✓":"!")+'</span><span class="body"><span>'+esc((lidOf(c) ? "no. "+lidOf(c)+" " : "")+c.name)+'</span><br><span class="bc">'+
+        esc((here ? "in this box" : "listed in: "+(from ? from.path : "unknown location"))+(isBlank(c.barcode) ? " · no QR code" : " · "+c.barcode)+(c.size && !isBlank(c.size) ? " · "+c.size+" "+(c.unit||"") : ""))+'</span></span>';
+      const b = document.createElement("button"); b.className="ghost"; b.type="button";
+      if(here && item && item.state!=="done"){ b.textContent = "Label it"; b.onclick = ()=>{ item.state="open"; L.cur=item; L.code=""; L.edit=false; lastSeen.clear(); labelSay(""); renderLabel(); window.scrollTo({top:0}); }; li.appendChild(b); }
+      else if(!here){ b.textContent = "Move here"; b.onclick = ()=> labelMoveHere(c, b); li.appendChild(b); }
+      ul.appendChild(li);
+    });
+  }catch(err){ ul.innerHTML = ""; labelSay(String(err.message||err),"err"); beep(false); }
+}
+async function labelMoveHere(c, btn){
+  const L = label; if(!L || L.busy) return;
+  L.busy = true; btn.disabled = true; btn.textContent = "Moving…"; renderLabel();
+  try{
+    const full = await loadContainer(c.id);
+    await moveContainer(c.id, L.box.id);
+    const note = parseLendNote(full.comments);
+    if(note){ await saveComment(c.id, note.rest); await writeField(c.id, S.cfWho, ""); await writeField(c.id, S.cfWhen, ""); full.comments = note.rest; }
+    const text = realComment(full.comments);
+    if(/^\[Missing\]/.test(text)){ full.comments = text.replace(/^\[Missing\][^\n]*\n?/,""); await saveComment(c.id, full.comments); }   // found again
+    full.location = L.box.id; $("labelExtraHits").innerHTML = ""; $("labelExtraQ").value = "";
+    if(isBlank(full.barcode)){
+      let x = L.items.find(y=> String(y.c.id)===String(c.id));
+      if(x) Object.assign(x, {c:full, lid:lidOf(full), note:realComment(full.comments), state:"open"});
+      else L.items.push(x = {c:full, lid:lidOf(full), note:realComment(full.comments), state:"open"});
+      L.cur = x; L.code = ""; L.edit = false; lastSeen.clear();
+      labelSay("Moved here: "+full.name+". Now give it a QR code.","good"); window.scrollTo({top:0});
+    } else labelSay("Moved here: "+full.name+" — it already has QR code "+full.barcode+".","good");
+    beep(true);
+  }catch(err){ btn.disabled = false; btn.textContent = "Move here"; labelSay(String(err.message||err),"err"); beep(false); }
+  L.busy = false; if(label===L) renderLabel();
+}
 function labelMark(state){ if(!label||!label.cur||label.busy) return; label.cur.state = state; label.edit=false; labelNext(); labelSay(""); renderLabel(); }
 function labelRedo(){
   const L = label; if(!L||!L.last||L.busy) return;
@@ -1248,12 +1337,16 @@ function renderLabel(){
     $("btnLabelSave").disabled = !L.code || L.busy; $("btnLabelRescan").style.display = L.code ? "block" : "none";
     ["btnLabelSkip","btnLabelAbsent","btnLabelConfirm"].forEach(id=> $(id).disabled = L.busy);
   }
-  const away = L.items.filter(y=>y.state==="absent");
-  $("labelDone").textContent = x ? "" : "Finished: "+n+" labelled"+(away.length ? ", "+away.length+" not in this box: "+away.map(y=>(y.lid||"?")+" "+y.c.name).join("; ") : "")+". Scan or choose the next box.";
+  const away = L.items.filter(y=>y.state==="absent"), dest = movingLoc(), name = y=> esc((y.lid ? "no. "+y.lid+" " : "")+y.c.name);
+  $("labelDone").style.display = x ? "none" : "block";
+  $("labelDone").innerHTML = x ? "" : "<b>Box finished: "+n+" bottle"+(n===1?"":"s")+" labelled.</b>"+
+    (away.length ? "<br><br><b>"+away.length+" not found</b> and moved to "+esc(dest ? dest.path : "Working/Moving")+" with a note: "+away.map(name).join("; ")+
+      ".<br>If one turns up later: open its box here, type the number on its lid under \u201cA bottle in the box that is not on the list?\u201d and tap \u201cMove here\u201d." : "")+
+    "<br><br>Scan or choose the next box.";
   const ul = $("labelList"); ul.innerHTML = "";
-  L.items.filter(y=>y.state!=="done").forEach(y=>{
-    const li = document.createElement("li"), b = document.createElement("button"); b.className="tick"; b.type="button"; b.disabled=L.busy;
-    b.innerHTML = '<span class="mark '+(y.state==="absent"?"bad":"")+'">'+(y===x?"▸":y.state==="absent"?"✕":y.state==="skip"?"…":"○")+'</span><span class="body"><span>'+esc((y.lid||"?")+" — "+y.c.name)+'</span></span>';
+  L.items.filter(y=>y.state!=="done" && y.state!=="gone").forEach(y=>{
+    const li = document.createElement("li"), b = document.createElement("button"); b.className="tick"; b.type="button"; b.disabled = L.busy || y.state==="absent";
+    b.innerHTML = '<span class="mark '+(y.state==="absent"?"bad":"")+'">'+(y===x?"▸":y.state==="absent"?"✕":y.state==="skip"?"…":"○")+'</span><span class="body"><span>'+esc((y.lid||"?")+" — "+y.c.name)+'</span>'+(y.state==="absent" ? '<br><span class="bc">not found — moved to '+esc((movingLoc()||{}).path||"Working/Moving")+'</span>' : '')+'</span>';
     b.onclick = ()=>{ y.state="open"; L.cur=y; L.code=""; L.edit=false; lastSeen.clear(); labelSay(""); renderLabel(); window.scrollTo({top:0}); };
     li.appendChild(b); ul.appendChild(li);
   });
@@ -1947,7 +2040,9 @@ $("btnLabelSave").onclick = labelSave;
 $("btnLabelConfirm").onclick = labelConfirmLid;
 $("btnLabelRescan").onclick = ()=>{ if(label && !label.busy){ label.code=""; lastSeen.clear(); renderLabel(); } };
 $("btnLabelSkip").onclick = ()=> labelMark("skip");
-$("btnLabelAbsent").onclick = ()=> labelMark("absent");
+$("btnLabelAbsent").onclick = labelNotFound;
+$("btnLabelExtra").onclick = labelFindExtra;
+$("labelExtraQ").addEventListener("keydown", e=>{ if(e.key==="Enter"){ e.preventDefault(); labelFindExtra(); }});
 $("btnLabelEdit").onclick = ()=>{ if(label){ label.edit=true; renderLabel(); } };
 $("btnLabelRedo").onclick = labelRedo;
 scanner.querySelector("#btnCam").onclick = camStart;
